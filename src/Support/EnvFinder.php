@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+namespace BetterTinker\Support;
+
+final class EnvFinder
+{
+    /**
+     * Discover available PHP CLI binaries on macOS, Linux, Windows, Herd, and Docker.
+     *
+     * @return array<int, array{path: string, version: string, label: string}>
+     */
+    public static function findPhpBinaries(): array
+    {
+        $candidates = [];
+
+        if ($envPhp = getenv('BETTER_TINKER_PHP_BIN')) {
+            $candidates[] = $envPhp;
+        }
+
+        if (PHP_BINARY !== '' && is_executable(PHP_BINARY)) {
+            $candidates[] = PHP_BINARY;
+        }
+
+        $home = getenv('HOME') ?: '';
+        $commonPaths = [
+            '/opt/homebrew/bin/php',
+            '/usr/local/bin/php',
+            '/usr/bin/php',
+        ];
+
+        if ($home !== '') {
+            $herdDir = $home . '/Library/Application Support/Herd/bin';
+            if (is_dir($herdDir)) {
+                $commonPaths[] = $herdDir . '/php';
+                foreach (glob($herdDir . '/php8*') ?: [] as $herdPhp) {
+                    $commonPaths[] = $herdPhp;
+                }
+            }
+            foreach (glob('/opt/homebrew/opt/php@*/bin/php') ?: [] as $brewVerPhp) {
+                $commonPaths[] = $brewVerPhp;
+            }
+        }
+
+        $whichPhp = self::which('php');
+        if ($whichPhp !== null) {
+            $candidates[] = $whichPhp;
+        }
+
+        foreach ($commonPaths as $path) {
+            $candidates[] = $path;
+        }
+
+        $seenReal = [];
+        $results = [];
+
+        foreach ($candidates as $path) {
+            if ($path === '' || !is_file($path) || !is_executable($path)) {
+                continue;
+            }
+            $real = realpath($path) ?: $path;
+            if (isset($seenReal[$real])) {
+                continue;
+            }
+            $seenReal[$real] = true;
+
+            $version = self::probePhpVersion($path);
+            if ($version === null) {
+                continue;
+            }
+
+            $results[] = [
+                'path' => $path,
+                'version' => $version,
+                'label' => sprintf('PHP %s (%s)', $version, $path),
+            ];
+        }
+
+        return $results;
+    }
+
+    public static function findDockerBinary(): ?string
+    {
+        if ($envDocker = getenv('BETTER_TINKER_DOCKER_BIN')) {
+            if (is_executable($envDocker)) {
+                return $envDocker;
+            }
+        }
+
+        $which = self::which('docker');
+        if ($which !== null) {
+            return $which;
+        }
+
+        $home = getenv('HOME') ?: '';
+        $candidates = [
+            '/usr/local/bin/docker',
+            '/opt/homebrew/bin/docker',
+            '/usr/bin/docker',
+            '/Applications/Docker.app/Contents/Resources/bin/docker',
+        ];
+
+        if ($home !== '') {
+            $candidates[] = $home . '/.orbstack/bin/docker';
+            $candidates[] = $home . '/.rd/bin/docker';
+        }
+
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate) && is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    public static function enrichedPath(): string
+    {
+        $current = getenv('PATH') ?: '';
+        $extra = [
+            '/opt/homebrew/bin',
+            '/opt/homebrew/sbin',
+            '/usr/local/bin',
+            '/Applications/Docker.app/Contents/Resources/bin',
+        ];
+        $home = getenv('HOME') ?: '';
+        if ($home !== '') {
+            $extra[] = $home . '/.orbstack/bin';
+            $extra[] = $home . '/Library/Application Support/Herd/bin';
+        }
+
+        $parts = array_filter(explode(PATH_SEPARATOR, $current));
+        foreach ($extra as $dir) {
+            if (!in_array($dir, $parts, true)) {
+                $parts[] = $dir;
+            }
+        }
+
+        return implode(PATH_SEPARATOR, $parts);
+    }
+
+    private static function which(string $binary): ?string
+    {
+        $pathEnv = self::enrichedPath();
+        foreach (explode(PATH_SEPARATOR, $pathEnv) as $dir) {
+            if ($dir === '') {
+                continue;
+            }
+            $full = rtrim($dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $binary;
+            if (is_file($full) && is_executable($full)) {
+                return $full;
+            }
+        }
+
+        return null;
+    }
+
+    private static function probePhpVersion(string $phpBin): ?string
+    {
+        $cmd = escapeshellarg($phpBin) . ' -r "echo PHP_VERSION;" 2>/dev/null';
+        $output = [];
+        $code = 1;
+        @exec($cmd, $output, $code);
+        if ($code !== 0 || empty($output)) {
+            return null;
+        }
+
+        $ver = trim(implode('', $output));
+        return preg_match('/^\d+\.\d+/', $ver) ? $ver : null;
+    }
+}

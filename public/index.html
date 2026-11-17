@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Better Tinker</title>
+  <link rel="stylesheet" href="/assets/style.css?v=5.1" />
+</head>
+<body>
+  <div id="app" class="studio-shell">
+    <!-- Floating Top Command Island -->
+    <header class="topbar island">
+      <div class="topbar-left">
+        <div class="brand-badge" title="Better Tinker Studio">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 17 10 11 4 5"></polyline>
+            <line x1="12" y1="19" x2="20" y2="19"></line>
+          </svg>
+        </div>
+
+        <button id="btnOpenEnvModal" class="env-selector" type="button" title="Switch Local Laravel folder or Docker container">
+          <span id="envDot" class="status-dot"></span>
+          <span id="envLabel" class="env-name">PHP Playground</span>
+          <svg class="chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="topbar-center">
+        <button id="btnOpenPalette" class="palette-trigger" type="button" title="Open Command Palette (Cmd + K)">
+          <span class="palette-placeholder">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <span class="palette-label-text">Commands &amp; Recipes...</span>
+          </span>
+          <span class="palette-keys">
+            <kbd class="mini-kbd">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"></path>
+              </svg>
+            </kbd>
+            <kbd class="mini-kbd">K</kbd>
+          </span>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btnRollbackToggle" class="pill-btn" type="button" title="Safe Transaction: run inside DB::beginTransaction() and roll back automatically">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span class="btn-label">Rollback</span>
+        </button>
+
+        <button id="btnAutoRunToggle" class="pill-btn" type="button" title="Live Auto-Run as you type">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span class="btn-label">Live</span>
+        </button>
+
+        <button id="btnLibraryToggle" class="pill-btn" type="button" title="Snippets &amp; Execution History">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"></path>
+          </svg>
+          <span class="btn-label">Snippets</span>
+        </button>
+
+        <div class="v-divider"></div>
+
+        <button id="btnSplitToggle" class="icon-btn" type="button" title="Layout: Side-by-Side (Click to Stack)">
+          <svg id="iconSplitHorizontal" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 5.5A2.5 2.5 0 0 1 5.5 3H12v18H5.5A2.5 2.5 0 0 1 3 18.5v-13z" fill="currentColor" fill-opacity="0.24" stroke="none"></path>
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <line x1="12" y1="3" x2="12" y2="21"></line>
+          </svg>
+          <svg id="iconSplitVertical" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <path d="M5.5 3h13A2.5 2.5 0 0 1 21 5.5V12H3V5.5A2.5 2.5 0 0 1 5.5 3z" fill="currentColor" fill-opacity="0.24" stroke="none"></path>
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+          </svg>
+        </button>
+
+        <button id="btnToggleTheme" class="icon-btn" type="button" title="Toggle Dark / Light Theme">
+          <svg id="iconThemeSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="iconThemeMoon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+
+        <button id="btnRun" class="run-cta" type="button" title="Run Code (Cmd + Enter)">
+          <svg id="runIconPlay" width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 3 20 12 6 21 6 3"></polygon>
+          </svg>
+          <span id="runSpinner" class="spinner" style="display:none;"></span>
+          <span>Run</span>
+          <span class="run-keys" aria-hidden="true">
+            <kbd class="run-key">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"></path>
+              </svg>
+            </kbd>
+            <kbd class="run-key">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 10 4 15 9 20"></polyline>
+                <path d="M20 4v7a4 4 0 0 1-4 4H4"></path>
+              </svg>
+            </kbd>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Floating Islands Workspace -->
+    <main id="workspaceSplit" class="workspace">
+      <!-- Island 1: Code Editor -->
+      <section id="editorPane" class="editor-pane island">
+        <div class="island-bar editor-tabbar">
+          <div class="editor-tabs-left">
+            <div id="scratchTabs" class="tabs-bar"></div>
+            <button id="btnAddTab" class="icon-btn small" type="button" title="New Scratchpad Tab">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div class="island-actions">
+            <button id="btnInsertMagic" class="micro-btn" type="button" title="Add //? magic comment to current line">
+              <span>+ Magic</span>
+              <code>//?</code>
+            </button>
+            <button id="btnSaveSnippet" class="micro-btn" type="button" title="Save current code to Snippets">
+              Save
+            </button>
+          </div>
+        </div>
+
+        <!-- Unified Pixel-Locked Editor Stage -->
+        <div id="editorStage" class="editor-stage">
+          <div id="activeLineBar" class="editor-line-bar active-bar"></div>
+          <div id="errorLineBar" class="editor-line-bar error-bar" style="display:none;"></div>
+          <div id="lineGutter" class="line-gutter" aria-hidden="true">1</div>
+          <div class="code-canvas">
+            <pre id="highlightLayer" class="code-layer highlight-layer" aria-hidden="true"><code id="highlightCode"></code></pre>
+            <textarea id="codeInput" class="code-layer code-textarea" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
+            <div id="autocompletePopup" class="autocomplete-popup" style="display:none;"></div>
+          </div>
+        </div>
+
+        <footer class="island-footer">
+          <div class="footer-group">
+            <span id="activeFileLabel" class="mono-meta">scratch_1.php</span>
+            <span class="meta-dot">·</span>
+            <span id="cursorPosLabel" class="mono-meta">Ln 1, Col 1</span>
+            <span class="meta-dot">·</span>
+            <span id="autocompleteHint" class="footer-tip">Suggest: ⌘I · ⌥Space</span>
+          </div>
+          <div class="footer-group">
+            <div class="font-stepper">
+              <button id="btnFontDown" type="button" title="Decrease font size">−</button>
+              <span id="fontSizeLabel">15px</span>
+              <button id="btnFontUp" type="button" title="Increase font size">+</button>
+            </div>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Floating Resizer Pill -->
+      <div id="splitDivider" class="split-divider" title="Drag to resize islands">
+        <div class="divider-grip"></div>
+      </div>
+
+      <!-- Island 2: Output & Laravel Inspector -->
+      <section id="inspectorPane" class="inspector-pane island">
+        <div class="island-bar">
+          <nav class="inspector-tabs" role="tablist">
+            <button class="out-tab active" data-panel="result" type="button">Output</button>
+            <button class="out-tab" data-panel="queries" type="button">
+              Queries <span id="badgeQueries" class="tab-counter" style="display:none;">0</span>
+            </button>
+            <button id="tabBtnModels" class="out-tab" data-panel="models" type="button">
+              Models <span id="badgeModels" class="tab-counter" style="display:none;">0</span>
+            </button>
+          </nav>
+
+          <div id="telemetryBar" class="telemetry" style="display:none;">
+            <span id="telemetryRollback" class="status-chip warning" style="display:none;">Rolled Back</span>
+            <span id="telemetryStats" class="status-chip neutral"></span>
+            <button id="btnClearOutput" class="icon-btn small" type="button" title="Clear Output">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18"></path>
+                <path d="M8 6V4h8v2"></path>
+                <path d="M19 6l-1 14H6L5 6"></path>
+              </svg>
+            </button>
+            <button id="btnCopyResult" class="icon-btn small" type="button" title="Copy Raw JSON Output">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="panel-result" class="insp-panel active">
+          <div id="resultContent" class="panel-scroll">
+            <div class="empty-placeholder">
+              <div class="shortcut-hint">
+                <kbd aria-label="Command">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"></path>
+                  </svg>
+                </kbd>
+                <span>+</span>
+                <kbd>Enter</kbd>
+              </div>
+              <div class="empty-heading">Ready to evaluate</div>
+              <div class="empty-sub">Run your PHP or Laravel code to inspect return values, inline <code>//?</code> results, and SQL queries.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-queries" class="insp-panel">
+          <div id="queriesContent" class="panel-scroll">
+            <div class="empty-placeholder">
+              <div class="empty-heading">No SQL queries recorded</div>
+              <div class="empty-sub">Connect a Laravel project and execute Eloquent or DB queries to inspect SQL timing and N+1 warnings.</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-models" class="insp-panel">
+          <div class="filter-bar">
+            <input id="modelSearchInput" type="text" placeholder="Filter Eloquent models, tables, or columns..." />
+          </div>
+          <div id="modelsContent" class="panel-scroll">
+            <div class="empty-placeholder">
+              <div class="empty-heading">No Laravel project connected</div>
+              <div class="empty-sub">Click the environment selector in the top-left corner to connect a local folder or Docker container.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Drawer Island: Snippets & History -->
+    <aside id="libraryDrawer" class="drawer island" style="display:none;">
+      <div class="drawer-head">
+        <div class="segmented">
+          <button id="btnLibSnippets" class="seg-btn active" type="button">Snippets</button>
+          <button id="btnLibHistory" class="seg-btn" type="button">History</button>
+        </div>
+        <button id="btnCloseDrawer" class="icon-btn small" type="button" title="Close">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="filter-bar">
+        <input id="librarySearchInput" type="text" placeholder="Search snippets or history..." />
+      </div>
+      <div id="libraryContent" class="drawer-scroll"></div>
+    </aside>
+  </div>
+
+  <!-- VS Code Command Palette Modal (Cmd + K) -->
+  <div id="paletteModal" class="modal-backdrop" style="display:none;">
+    <div class="modal palette-modal island">
+      <div class="palette-input-wrap">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="9 18 15 12 9 6"></polyline>
+        </svg>
+        <input id="paletteInput" type="text" placeholder="Type a command or snippet name..." autocomplete="off" />
+        <kbd class="mini-kbd">ESC</kbd>
+      </div>
+      <div id="paletteList" class="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- Environment & Project Modal -->
+  <div id="envModal" class="modal-backdrop" style="display:none;">
+    <div class="modal island">
+      <div class="modal-head">
+        <h3 class="modal-title">Execution Environment</h3>
+        <button id="btnCloseEnvModal" class="icon-btn small" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="segmented full">
+          <button id="segModePlayground" class="seg-btn" data-mode="playground" type="button">PHP Playground</button>
+          <button id="segModeLocal" class="seg-btn active" data-mode="local" type="button">Local Project</button>
+          <button id="segModeDocker" class="seg-btn" data-mode="docker" type="button">Docker Container</button>
+        </div>
+
+        <div id="sectionPhpBin" class="field-block">
+          <label class="field-label">Local PHP Binary</label>
+          <select id="phpBinarySelect" class="field-select"></select>
+        </div>
+
+        <div id="sectionLocalFolder" class="field-block">
+          <div class="label-split">
+            <label class="field-label">Project Folder Path</label>
+            <span id="browserLaravelBadge" class="badge-laravel" style="display:none;">Laravel Detected</span>
+          </div>
+
+          <div class="input-row">
+            <input id="manualPathInput" class="field-input mono-input" type="text" placeholder="/Users/you/workspace/my-laravel-app" spellcheck="false" />
+            <button id="btnGoPath" class="btn-secondary" type="button" title="Browse this path">Browse</button>
+          </div>
+
+          <div id="folderShortcuts" class="shortcut-chips"></div>
+          <div id="recentProjectsRow" class="shortcut-chips" style="display:none;"></div>
+
+          <div class="folder-browser">
+            <div class="folder-browser-bar">
+              <button id="btnParentDir" class="btn-ghost-sm" type="button">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px;">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>Up
+              </button>
+              <span id="browserCurrentPath" class="folder-path">/</span>
+            </div>
+            <div id="browserDirList" class="folder-list"></div>
+          </div>
+
+          <div class="modal-footer">
+            <button id="btnSelectCurrentDir" class="btn-primary-sm" type="button">Connect Selected Folder</button>
+          </div>
+        </div>
+
+        <div id="sectionDocker" class="field-block" style="display:none;">
+          <div class="label-split">
+            <label class="field-label">Running Docker Container</label>
+            <button id="btnRefreshContainers" class="btn-ghost-sm" type="button">↻ Refresh</button>
+          </div>
+          <select id="dockerContainerSelect" class="field-select"></select>
+
+          <label class="field-label" style="margin-top:8px;">Working Directory Inside Container</label>
+          <input id="dockerWorkdirInput" class="field-input mono-input" type="text" placeholder="/var/www/html" spellcheck="false" />
+
+          <div class="modal-footer">
+            <button id="btnApplyDocker" class="btn-primary-sm" type="button">Connect Container</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Snippet Modal -->
+  <div id="snippetModal" class="modal-backdrop" style="display:none;">
+    <div class="modal compact island">
+      <div class="modal-head">
+        <h3 class="modal-title">Save Snippet</h3>
+        <button id="btnCloseSnippetModal" class="icon-btn small" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Snippet Title</label>
+        <input id="snippetTitleInput" class="field-input" type="text" placeholder="e.g. Monthly revenue breakdown" />
+        <div class="modal-footer">
+          <button id="btnConfirmSaveSnippet" class="btn-primary-sm" type="button">Save Snippet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" style="display:none;"></div>
+
+  <script src="/assets/snippets.js?v=5.1"></script>
+  <script src="/assets/autocomplete.js?v=5.1"></script>
+  <script src="/assets/app.js?v=5.1"></script>
+</body>
+</html>

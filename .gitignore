@@ -1,0 +1,8 @@
+/storage/*.json
+!/storage/.gitkeep
+/vendor/
+.DS_Store
+.idea/
+.vscode/
+.env
+*.log

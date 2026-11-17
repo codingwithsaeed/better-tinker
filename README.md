@@ -1,0 +1,83 @@
+# Better Tinker
+
+A fast, zero-dependency interactive PHP & Laravel scratchpad studio built for local macOS/Linux workflows and Dockerized applications.
+
+Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments (`//?`), profile SQL queries with N+1 detection, and test database mutations safely inside automatic rollback transactions — without installing any package inside your Laravel project.
+
+## Highlights
+
+- **Zero Project Pollution**: Connects to any Laravel or PHP folder (or running Docker container) via isolated `STDIN` execution — no Composer package or temporary files added to your target app.
+- **Dual Execution Engine (Local + Docker)**:
+  - **Local Driver**: Auto-discovers PHP binaries (Homebrew, Herd, system PHP) and bootstraps `vendor/autoload.php` + `bootstrap/app.php`.
+  - **Docker Driver**: Executes seamlessly inside running containers via `docker exec -i`.
+  - **Dockerized Sidecar Ready**: Ships with `Dockerfile`, `docker-compose.yml`, and `docker-compose.sidecar.yml` to run alongside any Dockerized Laravel stack.
+- **Inline Magic Comments (`//?`)**: Append `//?` to any line to inspect intermediate values and loop hit counts directly inline next to your code.
+- **Context-Aware PHP & Laravel IntelliSense**:
+  - Live `$variable` type inference (`Model`, `Builder`, `Collection`, `Carbon`, `Enum`, custom `App\*` services).
+  - Instant `Model::`, `Enum::`, `Facade::`, and `$model->` / fluent chain completions.
+  - String-literal completions inside `where('...')` (table columns), `with('...')` (relations & nested dot relations), `DB::table('...')` (tables), `config('...')`, and `route('...')`.
+  - Automatic `use` import insertion for project classes and enums.
+- **SQL Query Profiler & N+1 Detector**: Captures executed SQL queries with bound parameters interpolated, execution time in milliseconds, and duplicate query warnings.
+- **Safe Transaction Sandbox (`Rollback`)**: Wraps execution in `DB::beginTransaction()` and rolls back automatically at shutdown so you can test writes safely.
+- **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history.
+
+## Quick Start (Local CLI)
+
+Requires **PHP 8.1+** on your machine. No `npm` or `composer install` step required:
+
+```bash
+git clone <your-repo-url> better-tinker
+cd better-tinker
+./bin/better-tinker
+```
+
+Open `127.0.0.1:4040` in your browser (the launcher opens it automatically on macOS/Linux).
+
+Custom host or port:
+
+```bash
+./bin/better-tinker --host 127.0.0.1 --port 4040 --project /path/to/laravel-app
+```
+
+## Running with Docker
+
+### 1. Standalone Container
+
+```bash
+docker compose up -d --build
+```
+
+### 2. Sidecar Alongside an Existing Dockerized Laravel App
+
+Copy the service block from `docker-compose.sidecar.yml` into your Laravel project's `docker-compose.yml` (or mount your project folder to `/workspace`) to inspect and run code inside your app's network and PHP runtime.
+
+## Keyboard Shortcuts
+
+| Action | macOS | Windows / Linux |
+| :--- | :--- | :--- |
+| **Run Code** | `⌘ + Enter` | `Ctrl + Enter` |
+| **Trigger IntelliSense** | `⌘ + I` or `⌥ + Space` or `⌥ + Esc` | `Ctrl + Space` |
+| **Command Palette** | `⌘ + K` | `Ctrl + K` |
+| **Toggle Line Comment** | `⌘ + /` | `Ctrl + /` |
+| **Indent / Outdent** | `Tab` / `Shift + Tab` | `Tab` / `Shift + Tab` |
+
+## Project Structure
+
+```text
+better-tinker/
+├── bin/better-tinker          # CLI server launcher
+├── config/config.php          # Studio configuration & env overrides
+├── public/                    # Zero-build Islands Web UI & IntelliSense engine
+├── router.php                 # Built-in PHP server router & PSR-4 autoloader
+├── src/
+│   ├── Engine/                # AST/Token transformer, Introspector, Local & Docker runners
+│   ├── Http/                  # JSON API controller
+│   └── Support/               # Binary discovery & local state storage
+├── Dockerfile                 # Container image definition
+├── docker-compose.yml         # Standalone Docker setup
+└── docker-compose.sidecar.yml # Sidecar template for Laravel projects
+```
+
+## License
+
+Released under the [MIT License](LICENSE).

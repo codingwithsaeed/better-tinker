@@ -1,0 +1,30 @@
+{
+  "name": "saeed/better-tinker",
+  "description": "Zero-dependency interactive PHP & Laravel scratchpad studio for local and Docker environments.",
+  "type": "project",
+  "keywords": [
+    "php",
+    "laravel",
+    "tinker",
+    "repl",
+    "playground",
+    "eloquent",
+    "docker",
+    "devtools"
+  ],
+  "license": "MIT",
+  "require": {
+    "php": "^8.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "BetterTinker\\": "src/"
+    }
+  },
+  "bin": [
+    "bin/better-tinker"
+  ],
+  "config": {
+    "sort-packages": true
+  }
+}

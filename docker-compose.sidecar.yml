@@ -1,0 +1,30 @@
+# ==============================================================================
+# نمونه سرویس Sidecar برای اضافه کردن مستقیم به docker-compose.yml پروژه لاراول
+# (سازگار با Laravel Sail، php-fpm، FrankenPHP و استک‌های داکرایز شده)
+# ==============================================================================
+
+services:
+  better-tinker:
+    build:
+      context: ../better-tinker   # مسیر پوشه better-tinker نسبت به پروژه لاراول شما
+      dockerfile: Dockerfile
+    container_name: "${APP_NAME:-laravel}-tinker"
+    ports:
+      - "${BETTER_TINKER_PORT:-4040}:4040"
+    environment:
+      BETTER_TINKER_HOST: "0.0.0.0"
+      BETTER_TINKER_PORT: "4040"
+      # حالت ۱: اجرای مستقیم روی سورس مانت‌شده در همین شبکه داکر (با دسترسی به mysql/redis کانتینرهای همسایه)
+      BETTER_TINKER_DEFAULT_PATH: "/workspace"
+      # حالت ۲ (پیشنهادی برای محیط‌های سفارشی): نام کانتینر اصلی اپ لاراول را بنویسید تا کدها با همان PHP و اکستنشن‌های کانتینر اپ اجرا شوند:
+      # BETTER_TINKER_DOCKER_CONTAINER: "laravel.test"
+    volumes:
+      - ./:/workspace
+      - /var/run/docker.sock:/var/run/docker.sock
+    # نام شبکه docker-compose پروژه لاراول خود را اینجا قرار دهید (در Laravel Sail معمولاً sail است)
+    networks:
+      - sail
+
+networks:
+  sail:
+    external: false

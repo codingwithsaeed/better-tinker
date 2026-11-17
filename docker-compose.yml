@@ -1,0 +1,23 @@
+services:
+  better-tinker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: better-tinker
+    ports:
+      - "${BETTER_TINKER_PORT:-4040}:4040"
+    environment:
+      BETTER_TINKER_HOST: "0.0.0.0"
+      BETTER_TINKER_PORT: "4040"
+      BETTER_TINKER_DEFAULT_PATH: "/workspace"
+    volumes:
+      # مسیر پروژه لاراول خود را اینجا مانت کنید (مثال: ../my-laravel-app:/workspace)
+      - "${LARAVEL_PROJECT_PATH:-./}:/workspace"
+      # ذخیره دائمی تب‌ها، اسنیپت‌ها و تاریخچه اجرا
+      - better_tinker_data:/opt/better-tinker/storage
+      # دسترسی اختیاری به کانتینرهای داکر لوکال برای اجرای مستقیم کد داخل کانتینر پروژه (مثلاً Sail یا php-fpm)
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  better_tinker_data:

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Enrich PATH for macOS Homebrew, Laravel Herd, OrbStack, and Docker Desktop
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/Library/Application Support/Herd/bin:$HOME/.orbstack/bin:/Applications/Docker.app/Contents/Resources/bin:$PATH"
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOST="${BETTER_TINKER_HOST:-127.0.0.1}"
+PORT="${BETTER_TINKER_PORT:-4040}"
+PROJECT_PATH="${BETTER_TINKER_DEFAULT_PATH:-}"
+OPEN_BROWSER=1
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -p|--port)
+      PORT="$2"
+      shift 2
+      ;;
+    -h|--host)
+      HOST="$2"
+      shift 2
+      ;;
+    -d|--dir|--project)
+      PROJECT_PATH="$2"
+      shift 2
+      ;;
+    --no-open)
+      OPEN_BROWSER=0
+      shift
+      ;;
+    --help)
+      echo "Better Tinker — Laravel & PHP Interactive Studio"
+      echo ""
+      echo "Usage: ./bin/better-tinker [options]"
+      echo "  -p, --port <port>       Port to listen on (default: 4040)"
+      echo "  -h, --host <host>       Host interface (default: 127.0.0.1)"
+      echo "  -d, --project <path>    Default Laravel project directory"
+      echo "      --no-open           Do not automatically open browser"
+      exit 0
+      ;;
+    *)
+      if [[ -d "$1" ]]; then
+        PROJECT_PATH="$(cd "$1" && pwd)"
+      fi
+      shift
+      ;;
+  esac
+done
+
+if ! command -v php >/dev/null 2>&1; then
+  echo "❌ Error: PHP CLI was not found on your system."
+  exit 1
+fi
+
+export BETTER_TINKER_HOST="$HOST"
+export BETTER_TINKER_PORT="$PORT"
+if [[ -n "$PROJECT_PATH" ]]; then
+  export BETTER_TINKER_DEFAULT_PATH="$PROJECT_PATH"
+fi
+
+URL="http://${HOST}:${PORT}"
+if [[ "$HOST" == "0.0.0.0" ]]; then
+  URL="http://localhost:${PORT}"
+fi
+
+echo "╔══════════════════════════════════════════════════════════╗"
+echo "║  ⚡ Better Tinker Studio                                 ║"
+echo "║  🌐 URL: ${URL}                              "
+echo "║  🐘 PHP: $(php -r 'echo PHP_VERSION;')                                         "
+if [[ -n "$PROJECT_PATH" ]]; then
+echo "║  📁 App: ${PROJECT_PATH}"
+fi
+echo "╚══════════════════════════════════════════════════════════╝"
+
+if [[ "$OPEN_BROWSER" -eq 1 ]] && [[ ! -f "/.dockerenv" ]]; then
+  if command -v open >/dev/null 2>&1; then
+    (sleep 0.6 && open "$URL") >/dev/null 2>&1 &
+  elif command -v xdg-open >/dev/null 2>&1; then
+    (sleep 0.6 && xdg-open "$URL") >/dev/null 2>&1 &
+  fi
+fi
+
+exec php -d memory_limit=512M -S "${HOST}:${PORT}" -t "${ROOT_DIR}/public" "${ROOT_DIR}/router.php"
