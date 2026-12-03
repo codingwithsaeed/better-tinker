@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Better Tinker</title>
-  <link rel="stylesheet" href="/assets/style.css?v=5.1" />
+  <link rel="stylesheet" href="/assets/style.css?v=7.1" />
 </head>
 <body>
   <div id="app" class="studio-shell">
@@ -144,16 +144,17 @@
           </div>
         </div>
 
-        <!-- Unified Pixel-Locked Editor Stage -->
+        <!-- Monaco (VS Code) Editor Stage -->
         <div id="editorStage" class="editor-stage">
           <div id="activeLineBar" class="editor-line-bar active-bar"></div>
           <div id="errorLineBar" class="editor-line-bar error-bar" style="display:none;"></div>
           <div id="lineGutter" class="line-gutter" aria-hidden="true">1</div>
           <div class="code-canvas">
+            <div id="monacoContainer" class="monaco-container"></div>
             <pre id="highlightLayer" class="code-layer highlight-layer" aria-hidden="true"><code id="highlightCode"></code></pre>
             <textarea id="codeInput" class="code-layer code-textarea" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
-            <div id="autocompletePopup" class="autocomplete-popup" style="display:none;"></div>
           </div>
+          <div id="autocompletePopup" class="autocomplete-popup" style="display:none;"></div>
         </div>
 
         <footer class="island-footer">
@@ -380,8 +381,9 @@
 
   <div id="toast" class="toast" style="display:none;"></div>
 
-  <script src="/assets/snippets.js?v=5.1"></script>
-  <script src="/assets/autocomplete.js?v=5.1"></script>
-  <script src="/assets/app.js?v=5.1"></script>
+  <script src="/assets/vendor/monaco/vs/loader.js?v=0.52.2"></script>
+  <script src="/assets/snippets.js?v=7.1"></script>
+  <script src="/assets/autocomplete.js?v=7.1"></script>
+  <script src="/assets/app.js?v=7.1"></script>
 </body>
 </html>

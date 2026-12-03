@@ -34,6 +34,11 @@
     phpBinaries: [],
     dockerAvailable: false,
     containers: [],
+    phpSymbols: {
+      functions: [],
+      classes: [],
+      constants: []
+    },
     introspection: {
       is_laravel: false,
       laravel_version: null,
@@ -77,6 +82,7 @@
     btnInsertMagic: $('btnInsertMagic'),
     lineGutter: $('lineGutter'),
     codeCanvas: document.querySelector('.code-canvas'),
+    monacoContainer: $('monacoContainer'),
     highlightLayer: $('highlightLayer'),
     highlightCode: $('highlightCode'),
     codeInput: $('codeInput'),
@@ -155,7 +161,13 @@
   };
 
   async function api(path, method = 'GET', body = null) {
-    const opts = { method, headers: { Accept: 'application/json' } };
+    const opts = {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'X-Better-Tinker': '1'
+      }
+    };
     if (body !== null) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
@@ -317,7 +329,444 @@
     return String(val);
   }
 
+  // ---------------------------------------------------------------------------
+  // Monaco Editor (VS Code Engine — Offline, Zero-Build)
+  // ---------------------------------------------------------------------------
+  let monacoEditor = null;
+  let monacoApi = null;
+  let monacoDecorationIds = [];
+  let monacoSilentChange = false;
+
+  function getEditorValue() {
+    return monacoEditor ? monacoEditor.getValue() : els.codeInput.value;
+  }
+
+  function setEditorValue(val, resetScroll = false) {
+    const str = String(val ?? '');
+    if (monacoEditor) {
+      monacoSilentChange = true;
+      monacoEditor.setValue(str);
+      if (resetScroll) {
+        monacoEditor.setScrollTop(0);
+        monacoEditor.setScrollLeft(0);
+        monacoEditor.setPosition({ lineNumber: 1, column: 1 });
+      }
+      monacoSilentChange = false;
+    } else {
+      els.codeInput.value = str;
+      if (resetScroll && els.codeCanvas) {
+        els.codeCanvas.scrollTop = 0;
+        els.codeCanvas.scrollLeft = 0;
+      }
+    }
+  }
+
+  function getCursorOffset() {
+    if (monacoEditor) {
+      const model = monacoEditor.getModel();
+      const pos = monacoEditor.getPosition();
+      return (model && pos) ? model.getOffsetAt(pos) : 0;
+    }
+    return els.codeInput.selectionStart || 0;
+  }
+
+  function getSelectionOffsets() {
+    if (monacoEditor) {
+      const model = monacoEditor.getModel();
+      const sel = monacoEditor.getSelection();
+      if (model && sel) {
+        return [
+          model.getOffsetAt({ lineNumber: sel.startLineNumber, column: sel.startColumn }),
+          model.getOffsetAt({ lineNumber: sel.endLineNumber, column: sel.endColumn })
+        ];
+      }
+      return [0, 0];
+    }
+    const s = els.codeInput.selectionStart || 0;
+    return [s, els.codeInput.selectionEnd || s];
+  }
+
+  function setSelectionOffsets(start, end = start) {
+    if (monacoEditor) {
+      const model = monacoEditor.getModel();
+      if (!model) return;
+      const p1 = model.getPositionAt(start);
+      const p2 = model.getPositionAt(end);
+      monacoEditor.setSelection({
+        startLineNumber: p1.lineNumber,
+        startColumn: p1.column,
+        endLineNumber: p2.lineNumber,
+        endColumn: p2.column
+      });
+    } else {
+      els.codeInput.setSelectionRange(start, end);
+    }
+  }
+
+  function focusEditor() {
+    if (monacoEditor) {
+      monacoEditor.focus();
+    } else {
+      els.codeInput.focus({ preventScroll: true });
+    }
+  }
+
+  function registerBetterPhpLanguage(monaco) {
+    monaco.languages.register({ id: 'bt-php', extensions: ['.php'], aliases: ['PHP', 'php'] });
+
+    monaco.languages.setLanguageConfiguration('bt-php', {
+      comments: {
+        lineComment: '//',
+        blockComment: ['/*', '*/']
+      },
+      brackets: [
+        ['{', '}'],
+        ['[', ']'],
+        ['(', ')']
+      ],
+      autoClosingPairs: [
+        { open: '{', close: '}' },
+        { open: '[', close: ']' },
+        { open: '(', close: ')' },
+        { open: '"', close: '"', notIn: ['string'] },
+        { open: "'", close: "'", notIn: ['string', 'comment'] }
+      ],
+      surroundingPairs: [
+        { open: '{', close: '}' },
+        { open: '[', close: ']' },
+        { open: '(', close: ')' },
+        { open: '"', close: '"' },
+        { open: "'", close: "'" }
+      ],
+      indentationRules: {
+        increaseIndentPattern: /^.*(\{|\[|\()\s*$/,
+        decreaseIndentPattern: /^\s*(\}|\]|\))/
+      }
+    });
+
+    monaco.languages.setMonarchTokensProvider('bt-php', {
+      defaultToken: '',
+      tokenPostfix: '.php',
+      keywords: [
+        'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class', 'clone',
+        'const', 'continue', 'declare', 'default', 'die', 'do', 'echo', 'else', 'elseif', 'empty',
+        'enddeclare', 'endfor', 'endforeach', 'endif', 'endswitch', 'endwhile', 'enum', 'eval',
+        'exit', 'extends', 'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto',
+        'if', 'implements', 'include', 'include_once', 'instanceof', 'insteadof', 'interface',
+        'isset', 'list', 'match', 'namespace', 'new', 'or', 'print', 'private', 'protected',
+        'public', 'readonly', 'require', 'require_once', 'return', 'static', 'switch', 'throw',
+        'trait', 'try', 'unset', 'use', 'var', 'while', 'xor', 'yield', 'from',
+        'true', 'false', 'null', 'self', 'parent', 'int', 'float', 'string', 'bool', 'void',
+        'mixed', 'never', 'object', 'iterable'
+      ],
+      tokenizer: {
+        root: [
+          [/<\?(?:php|=)?|\?>/, 'metatag.php'],
+          [/\/\/\s*\?.*$/, 'comment.magic'],
+          [/#\s*\?.*$/, 'comment.magic'],
+          [/\/\/.*$/, 'comment'],
+          [/#\[/, { token: 'annotation', next: '@attribute' }],
+          [/#.*$/, 'comment'],
+          [/\/\*\s*\?\s*\*\//, 'comment.magic'],
+          [/\/\*/, 'comment', '@blockComment'],
+
+          // Single-quoted strings (no interpolation in PHP)
+          [/'/, 'string', '@singleString'],
+
+          // Double-quoted strings (full PHP interpolation support!)
+          [/"/, 'string', '@doubleString'],
+
+          // Variables
+          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
+
+          // Numbers
+          [/\b0[xX][0-9a-fA-F_]+\b/, 'number.hex'],
+          [/\b0[bB][01_]+\b/, 'number.binary'],
+          [/\b\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?\b/, 'number'],
+
+          // Static / namespace class references (`User::`, `App\Models\User`)
+          [/\\?[A-Z][a-zA-Z0-9_]*(?:\\[A-Z][a-zA-Z0-9_]*)*(?=\s*(?:::|\(|;|,|\)|\]|\|))/, 'type'],
+          [/[A-Z][a-zA-Z0-9_]*/, 'type'],
+
+          // Method calls (`->where(`) and function calls (`collect(`)
+          [/([a-zA-Z_][a-zA-Z0-9_]*)(\s*)(?=\()/, [
+            {
+              cases: {
+                '@keywords': 'keyword',
+                '@default': 'entity.name.function'
+              }
+            },
+            ''
+          ]],
+
+          // Keywords & identifiers
+          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, {
+            cases: {
+              '@keywords': 'keyword',
+              '@default': 'identifier'
+            }
+          }],
+
+          // Operators & punctuation
+          [/->|\?->|::|=>|\?\?|\.\.\.|===|!==|==|!=|<=|>=|<=>|&&|\|\|/, 'operator'],
+          [/[{}()\[\]]/, '@brackets'],
+          [/[;,.?:+\-*/%=&|^~<>!@]/, 'delimiter']
+        ],
+
+        blockComment: [
+          [/[^/*]+/, 'comment'],
+          [/\*\//, 'comment', '@pop'],
+          [/[/*]/, 'comment']
+        ],
+
+        attribute: [
+          [/\]/, 'annotation', '@pop'],
+          [/[^\]]+/, 'annotation']
+        ],
+
+        singleString: [
+          [/\\[\\']/, 'string.escape'],
+          [/'/, 'string', '@pop'],
+          [/[^'\\]+/, 'string'],
+          [/\\/, 'string']
+        ],
+
+        doubleString: [
+          [/\\[nrtvf\\$"0-7xXuU]/, 'string.escape'],
+          [/\{(?=\$)/, { token: 'delimiter.bracket', next: '@interpBrace' }],
+          [/\$\{/, { token: 'delimiter.bracket', next: '@interpBrace' }],
+          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
+          [/"/, 'string', '@pop'],
+          [/[^"\\${]+/, 'string'],
+          [/[\\${]/, 'string']
+        ],
+
+        interpBrace: [
+          [/\}/, 'delimiter.bracket', '@pop'],
+          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
+          [/->|\?->/, 'operator'],
+          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?=\s*\()/, 'entity.name.function'],
+          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'identifier'],
+          [/\d+/, 'number'],
+          [/'[^']*'/, 'string'],
+          [/[\[\]()]/, '@brackets'],
+          [/\s+/, '']
+        ]
+      }
+    });
+
+    monaco.editor.defineTheme('bt-dark', {
+      base: 'vs-dark',
+      inherit: true,
+      rules: [
+        { token: 'metatag.php', foreground: 'fb7185', fontStyle: 'bold' },
+        { token: 'keyword', foreground: 'c678dd', fontStyle: 'medium' },
+        { token: 'variable', foreground: '7dd3fc' },
+        { token: 'string', foreground: '86efac' },
+        { token: 'string.escape', foreground: 'fbbf24', fontStyle: 'bold' },
+        { token: 'number', foreground: 'fbbf24' },
+        { token: 'number.hex', foreground: 'fbbf24' },
+        { token: 'number.binary', foreground: 'fbbf24' },
+        { token: 'type', foreground: 'f9a8d4' },
+        { token: 'entity.name.function', foreground: '60a5fa' },
+        { token: 'comment', foreground: '687792', fontStyle: 'italic' },
+        { token: 'comment.magic', foreground: '10b981', fontStyle: 'bold' },
+        { token: 'annotation', foreground: 'fbbf24' },
+        { token: 'operator', foreground: 'cbd5e1' },
+        { token: 'delimiter.bracket', foreground: 'fbbf24', fontStyle: 'bold' }
+      ],
+      colors: {
+        'editor.background': '#161b26',
+        'editor.foreground': '#f1f5f9',
+        'editor.lineHighlightBackground': '#1e2636',
+        'editor.lineHighlightBorder': '#00000000',
+        'editorLineNumber.foreground': '#596780',
+        'editorLineNumber.activeForeground': '#cbd5e1',
+        'editorGutter.background': '#131722',
+        'editorCursor.foreground': '#6366f1',
+        'editor.selectionBackground': '#6366f138',
+        'editor.inactiveSelectionBackground': '#6366f120',
+        'editorBracketMatch.background': '#6366f130',
+        'editorBracketMatch.border': '#6366f188',
+        'editorWidget.background': '#1c2230',
+        'editorWidget.border': '#344059',
+        'input.background': '#131722',
+        'input.border': '#344059'
+      }
+    });
+
+    monaco.editor.defineTheme('bt-light', {
+      base: 'vs',
+      inherit: true,
+      rules: [
+        { token: 'metatag.php', foreground: 'e11d48', fontStyle: 'bold' },
+        { token: 'keyword', foreground: '7e22ce', fontStyle: 'medium' },
+        { token: 'variable', foreground: '0369a1' },
+        { token: 'string', foreground: '15803d' },
+        { token: 'string.escape', foreground: 'b45309', fontStyle: 'bold' },
+        { token: 'number', foreground: 'b45309' },
+        { token: 'type', foreground: 'be185d' },
+        { token: 'entity.name.function', foreground: '1d4ed8' },
+        { token: 'comment', foreground: '64748b', fontStyle: 'italic' },
+        { token: 'comment.magic', foreground: '059669', fontStyle: 'bold' },
+        { token: 'annotation', foreground: 'd97706' },
+        { token: 'operator', foreground: '334155' },
+        { token: 'delimiter.bracket', foreground: 'b45309', fontStyle: 'bold' }
+      ],
+      colors: {
+        'editor.background': '#ffffff',
+        'editor.foreground': '#0f172a',
+        'editor.lineHighlightBackground': '#f1f5f9',
+        'editor.lineHighlightBorder': '#00000000',
+        'editorLineNumber.foreground': '#94a3b8',
+        'editorLineNumber.activeForeground': '#334155',
+        'editorGutter.background': '#f8fafc',
+        'editorCursor.foreground': '#4f46e5',
+        'editor.selectionBackground': '#4f46e524',
+        'editorBracketMatch.background': '#4f46e51c',
+        'editorBracketMatch.border': '#4f46e570',
+        'editorWidget.background': '#ffffff',
+        'editorWidget.border': '#cbd5e1'
+      }
+    });
+  }
+
+  function initMonacoEditor() {
+    return new Promise((resolve) => {
+      if (typeof window.require !== 'function' || !els.monacoContainer || !els.editorStage) {
+        resolve();
+        return;
+      }
+
+      window.MonacoEnvironment = {
+        getWorkerUrl: () => '/assets/vendor/monaco/vs/base/worker/workerMain.js'
+      };
+
+      window.require.config({
+        paths: { vs: '/assets/vendor/monaco/vs' }
+      });
+
+      window.require(['vs/editor/editor.main'], (monaco) => {
+        monacoApi = monaco;
+        registerBetterPhpLanguage(monaco);
+
+        const isDark = (state.preferences.theme || 'dark') === 'dark';
+        const fs = Math.max(12, Math.min(22, Number(state.preferences.fontSize || 15)));
+
+        monacoEditor = monaco.editor.create(els.monacoContainer, {
+          value: '',
+          language: 'bt-php',
+          theme: isDark ? 'bt-dark' : 'bt-light',
+          automaticLayout: true,
+          fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace',
+          fontSize: fs,
+          lineHeight: Math.round(fs * 1.6),
+          fontLigatures: true,
+          tabSize: 4,
+          insertSpaces: true,
+          minimap: { enabled: false },
+          scrollBeyondLastLine: false,
+          renderLineHighlight: 'all',
+          bracketPairColorization: { enabled: true },
+          autoClosingBrackets: 'always',
+          autoClosingQuotes: 'always',
+          folding: true,
+          glyphMargin: false,
+          lineNumbersMinChars: 3,
+          padding: { top: 14, bottom: 14 },
+          smoothScrolling: true,
+          cursorSmoothCaretAnimation: 'on',
+          cursorBlinking: 'smooth',
+          quickSuggestions: false,
+          suggestOnTriggerCharacters: false,
+          wordBasedSuggestions: 'off',
+          overviewRulerBorder: false,
+          hideCursorInOverviewRuler: true
+        });
+
+        els.editorStage.classList.add('monaco-enabled');
+
+        const acOpen = () => els.acPopup.style.display !== 'none' && state.acItems.length > 0;
+
+        // Run code: Cmd+Enter / Ctrl+Enter
+        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+          closeAutocomplete();
+          executeCode(false);
+        });
+
+        // Open Command Palette: Cmd+K / Ctrl+K (override Monaco's chord prefix)
+        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
+          closeAutocomplete();
+          openPalette();
+        });
+
+        // Trigger IntelliSense: Cmd+I, Alt+Space, Ctrl+Space
+        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI, () => triggerAutocomplete(true));
+        monacoEditor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Space, () => triggerAutocomplete(true));
+        monacoEditor.addCommand(monaco.KeyMod.WinCtrl | monaco.KeyCode.Space, () => triggerAutocomplete(true));
+
+        // Intercept navigation keys when Better Tinker's autocomplete popup is visible
+        monacoEditor.onKeyDown((e) => {
+          if (acOpen()) {
+            if (e.keyCode === monaco.KeyCode.DownArrow) {
+              e.preventDefault();
+              e.stopPropagation();
+              state.acIndex = (state.acIndex + 1) % state.acItems.length;
+              renderAutocompletePopup();
+              return;
+            }
+            if (e.keyCode === monaco.KeyCode.UpArrow) {
+              e.preventDefault();
+              e.stopPropagation();
+              state.acIndex = (state.acIndex - 1 + state.acItems.length) % state.acItems.length;
+              renderAutocompletePopup();
+              return;
+            }
+            if (e.keyCode === monaco.KeyCode.Enter || e.keyCode === monaco.KeyCode.Tab) {
+              e.preventDefault();
+              e.stopPropagation();
+              acceptAutocomplete();
+              return;
+            }
+            if (e.keyCode === monaco.KeyCode.Escape) {
+              e.preventDefault();
+              e.stopPropagation();
+              closeAutocomplete();
+              return;
+            }
+          }
+        });
+
+        monacoEditor.onDidChangeModelContent(() => {
+          if (monacoSilentChange) return;
+          onEditorChanged();
+          triggerAutocomplete(false);
+        });
+
+        monacoEditor.onDidChangeCursorPosition(() => {
+          updateCursorStatus();
+        });
+
+        monacoEditor.onMouseDown(() => {
+          closeAutocomplete();
+        });
+
+        monacoEditor.onDidScrollChange(() => {
+          if (acOpen()) closeAutocomplete();
+        });
+
+        resolve();
+      }, () => {
+        resolve();
+      });
+    });
+  }
+
   function syncCanvasDimensions() {
+    if (monacoEditor) {
+      monacoEditor.layout();
+      return;
+    }
     if (!els.codeCanvas || !els.highlightLayer || !els.codeInput) return;
     const targetW = Math.max(els.codeCanvas.clientWidth, els.highlightLayer.offsetWidth);
     const targetH = Math.max(els.codeCanvas.clientHeight, els.highlightLayer.offsetHeight);
@@ -326,6 +775,55 @@
   }
 
   function renderEditorOverlay() {
+    if (monacoEditor && monacoApi) {
+      const model = monacoEditor.getModel();
+      if (!model) return;
+      const decorations = [];
+      const lineCount = model.getLineCount();
+
+      for (let lineNum = 1; lineNum <= lineCount; lineNum++) {
+        const rawLine = model.getLineContent(lineNum) || '';
+        const rawTrimmed = rawLine.trim();
+
+        if (state.errorLine === lineNum) {
+          decorations.push({
+            range: new monacoApi.Range(lineNum, 1, lineNum, 1),
+            options: {
+              isWholeLine: true,
+              className: 'bt-monaco-error-line',
+              linesDecorationsClassName: 'bt-monaco-error-gutter'
+            }
+          });
+        }
+
+        const candidateMagic = state.magicByLine[lineNum];
+        const hasMagicComment = /(\/\/\s*\?|#\s*\?|\/\*\s*\?\s*\*\/)/.test(rawTrimmed);
+        const magic = (candidateMagic && hasMagicComment && candidateMagic.sourceText === rawTrimmed)
+          ? candidateMagic
+          : null;
+
+        if (magic && Array.isArray(magic.values) && magic.values.length > 0) {
+          const lastVal = magic.values[magic.values.length - 1];
+          const hits = magic.hits > 1 ? ` ×${magic.hits}` : '';
+          const colEnd = rawLine.length + 1;
+          decorations.push({
+            range: new monacoApi.Range(lineNum, 1, lineNum, colEnd),
+            options: {
+              showIfCollapsed: true,
+              after: {
+                content: ` → ${formatCompactPreview(lastVal)}${hits}`,
+                inlineClassName: 'bt-monaco-magic-inline'
+              },
+              linesDecorationsClassName: state.errorLine !== lineNum ? 'bt-monaco-magic-gutter' : undefined
+            }
+          });
+        }
+      }
+
+      monacoDecorationIds = monacoEditor.deltaDecorations(monacoDecorationIds, decorations);
+      return;
+    }
+
     const lines = els.codeInput.value.split('\n');
     const htmlLines = [];
     const gutterLines = [];
@@ -368,7 +866,7 @@
   }
 
   function syncEditorScroll() {
-    if (!els.codeCanvas) return;
+    if (monacoEditor || !els.codeCanvas) return;
     const sTop = els.codeCanvas.scrollTop;
     const sLeft = els.codeCanvas.scrollLeft;
     const lh = lineHeightPx();
@@ -397,6 +895,11 @@
   }
 
   function ensureCaretVisible() {
+    if (monacoEditor) {
+      const pos = monacoEditor.getPosition();
+      if (pos) monacoEditor.revealPositionInCenterIfOutsideViewport(pos);
+      return;
+    }
     if (!els.codeCanvas) return;
     const pos = els.codeInput.selectionEnd ?? els.codeInput.selectionStart ?? 0;
     const before = els.codeInput.value.slice(0, pos);
@@ -426,6 +929,14 @@
   }
 
   function updateCursorStatus() {
+    if (monacoEditor) {
+      const pos = monacoEditor.getPosition();
+      if (pos) {
+        els.cursorPosLabel.textContent = `Ln ${pos.lineNumber}, Col ${pos.column}`;
+        state.activeCursorLine = pos.lineNumber;
+      }
+      return;
+    }
     const pos = els.codeInput.selectionStart || 0;
     const lines = els.codeInput.value.slice(0, pos).split('\n');
     const nextLine = lines.length;
@@ -439,6 +950,23 @@
   }
 
   function jumpToEditorLine(lineNumber) {
+    if (monacoEditor) {
+      const model = monacoEditor.getModel();
+      if (!model) return;
+      const ln = Math.max(1, Math.min(model.getLineCount(), lineNumber));
+      const maxCol = model.getLineMaxColumn(ln);
+      monacoEditor.focus();
+      monacoEditor.setSelection({
+        startLineNumber: ln,
+        startColumn: 1,
+        endLineNumber: ln,
+        endColumn: maxCol
+      });
+      monacoEditor.revealLineInCenter(ln);
+      state.activeCursorLine = ln;
+      updateCursorStatus();
+      return;
+    }
     const lines = els.codeInput.value.split('\n');
     const idx = Math.max(0, Math.min(lines.length - 1, lineNumber - 1));
     let offset = 0;
@@ -550,11 +1078,13 @@
   // ---------------------------------------------------------------------------
   function triggerAutocomplete(force = false) {
     if (!window.BetterTinkerAutocomplete) return;
-    const pos = els.codeInput.selectionStart || 0;
+    const fullCode = getEditorValue();
+    const pos = getCursorOffset();
     const result = window.BetterTinkerAutocomplete.getCompletions({
-      fullCode: els.codeInput.value,
+      fullCode,
       cursorOffset: pos,
       introspection: state.introspection,
+      phpSymbols: state.phpSymbols,
       forceOpen: force
     });
 
@@ -567,29 +1097,53 @@
     state.acIndex = 0;
     state.acReplaceRange = result.replaceRange;
 
-    const before = els.codeInput.value.slice(0, result.replaceRange[0]);
-    const lines = before.split('\n');
-    const lineIdx = lines.length - 1;
-    const colLen = (lines[lineIdx] || '').replace(/\t/g, '    ').length;
-    const lh = lineHeightPx();
-    const cw = charWidthPx();
-
-    const sTop = els.codeCanvas ? els.codeCanvas.scrollTop : 0;
-    const sLeft = els.codeCanvas ? els.codeCanvas.scrollLeft : 0;
-    const viewW = els.codeCanvas ? els.codeCanvas.clientWidth : els.codeInput.clientWidth;
-    const viewH = els.codeCanvas ? els.codeCanvas.clientHeight : els.codeInput.clientHeight;
-
-    const caretBottom = 16 + (lineIdx + 1) * lh;
-    const caretTop = 16 + lineIdx * lh;
     const popupEstHeight = Math.min(268, state.acItems.length * 31 + 12);
+    let top = 24;
+    let left = 24;
 
-    let top = caretBottom + 4;
-    if (caretBottom + popupEstHeight > sTop + viewH && caretTop - popupEstHeight - 4 >= sTop) {
-      top = caretTop - popupEstHeight - 4;
+    if (monacoEditor && els.editorStage) {
+      const model = monacoEditor.getModel();
+      const stageRect = els.editorStage.getBoundingClientRect();
+      const monacoRect = els.monacoContainer.getBoundingClientRect();
+      const startPos = model ? model.getPositionAt(result.replaceRange[0]) : monacoEditor.getPosition();
+      const vis = startPos ? monacoEditor.getScrolledVisiblePosition(startPos) : null;
+      if (vis) {
+        const offsetTop = monacoRect.top - stageRect.top;
+        const offsetLeft = monacoRect.left - stageRect.left;
+        const relTop = offsetTop + vis.top;
+        const relBottom = relTop + vis.height;
+        const relLeft = offsetLeft + vis.left;
+
+        top = relBottom + 4;
+        if (relBottom + popupEstHeight > stageRect.height && relTop - popupEstHeight - 4 >= 0) {
+          top = relTop - popupEstHeight - 4;
+        }
+        left = Math.max(8, Math.min(Math.max(8, stageRect.width - 380), relLeft));
+      }
+    } else {
+      const before = fullCode.slice(0, result.replaceRange[0]);
+      const lines = before.split('\n');
+      const lineIdx = lines.length - 1;
+      const colLen = (lines[lineIdx] || '').replace(/\t/g, '    ').length;
+      const lh = lineHeightPx();
+      const cw = charWidthPx();
+
+      const sTop = els.codeCanvas ? els.codeCanvas.scrollTop : 0;
+      const sLeft = els.codeCanvas ? els.codeCanvas.scrollLeft : 0;
+      const viewW = els.codeCanvas ? els.codeCanvas.clientWidth : els.codeInput.clientWidth;
+      const viewH = els.codeCanvas ? els.codeCanvas.clientHeight : els.codeInput.clientHeight;
+
+      const caretBottom = 16 + (lineIdx + 1) * lh;
+      const caretTop = 16 + lineIdx * lh;
+
+      top = caretBottom + 4;
+      if (caretBottom + popupEstHeight > sTop + viewH && caretTop - popupEstHeight - 4 >= sTop) {
+        top = caretTop - popupEstHeight - 4;
+      }
+
+      const rawLeft = 16 + colLen * cw;
+      left = Math.max(sLeft + 8, Math.min(sLeft + Math.max(8, viewW - 380), rawLeft));
     }
-
-    const rawLeft = 16 + colLen * cw;
-    const left = Math.max(sLeft + 8, Math.min(sLeft + Math.max(8, viewW - 380), rawLeft));
 
     els.acPopup.style.top = `${top}px`;
     els.acPopup.style.left = `${left}px`;
@@ -628,7 +1182,7 @@
     if (!chosen || !state.acReplaceRange) return closeAutocomplete();
 
     let [start, end] = state.acReplaceRange;
-    let v = els.codeInput.value;
+    let v = getEditorValue();
 
     // Replace target token with completion insert text
     v = v.slice(0, start) + chosen.insert + v.slice(end);
@@ -655,9 +1209,30 @@
       }
     }
 
-    els.codeInput.value = v;
-    els.codeInput.focus({ preventScroll: true });
-    els.codeInput.setSelectionRange(cursor, cursor);
+    if (monacoEditor) {
+      const model = monacoEditor.getModel();
+      monacoSilentChange = true;
+      if (model) {
+        monacoEditor.pushUndoStop();
+        monacoEditor.executeEdits('autocomplete', [{
+          range: model.getFullModelRange(),
+          text: v,
+          forceMoveMarkers: true
+        }]);
+        monacoEditor.pushUndoStop();
+      } else {
+        monacoEditor.setValue(v);
+      }
+      monacoSilentChange = false;
+      monacoEditor.focus();
+      if (model) {
+        monacoEditor.setPosition(model.getPositionAt(cursor));
+      }
+    } else {
+      els.codeInput.value = v;
+      els.codeInput.focus({ preventScroll: true });
+      els.codeInput.setSelectionRange(cursor, cursor);
+    }
     closeAutocomplete();
     onEditorChanged();
     ensureCaretVisible();
@@ -720,18 +1295,14 @@
 
   function switchTab(id) {
     const cur = getActiveTab();
-    if (cur) cur.code = els.codeInput.value;
+    if (cur) cur.code = getEditorValue();
     state.activeTabId = id;
     const next = getActiveTab();
     if (next) {
-      els.codeInput.value = next.code || "<?php\n\n";
+      setEditorValue(next.code || "<?php\n\n", true);
       state.magicByLine = {};
       state.errorLine = null;
       state.activeCursorLine = 1;
-      if (els.codeCanvas) {
-        els.codeCanvas.scrollTop = 0;
-        els.codeCanvas.scrollLeft = 0;
-      }
       renderEditorOverlay();
       renderTabs();
       scheduleSave();
@@ -740,7 +1311,7 @@
 
   function addTab(title = null, code = null) {
     const cur = getActiveTab();
-    if (cur) cur.code = els.codeInput.value;
+    if (cur) cur.code = getEditorValue();
     const id = 'tab-' + Date.now();
     state.tabs.push({
       id,
@@ -748,17 +1319,13 @@
       code: code || "<?php\n\n"
     });
     state.activeTabId = id;
-    els.codeInput.value = getActiveTab().code;
+    setEditorValue(getActiveTab().code, true);
     state.magicByLine = {};
     state.errorLine = null;
     state.activeCursorLine = 1;
-    if (els.codeCanvas) {
-      els.codeCanvas.scrollTop = 0;
-      els.codeCanvas.scrollLeft = 0;
-    }
     renderTabs();
     renderEditorOverlay();
-    els.codeInput.focus({ preventScroll: true });
+    focusEditor();
     scheduleSave();
   }
 
@@ -769,7 +1336,7 @@
     state.tabs.splice(idx, 1);
     if (state.activeTabId === id) {
       state.activeTabId = state.tabs[Math.max(0, idx - 1)].id;
-      els.codeInput.value = getActiveTab().code;
+      setEditorValue(getActiveTab().code, true);
     }
     renderTabs();
     renderEditorOverlay();
@@ -780,7 +1347,7 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       const cur = getActiveTab();
-      if (cur) cur.code = els.codeInput.value;
+      if (cur) cur.code = getEditorValue();
       await api('/api/state', 'POST', {
         tabs: state.tabs,
         activeTabId: state.activeTabId,
@@ -795,7 +1362,7 @@
   // ---------------------------------------------------------------------------
   async function executeCode(isAuto = false) {
     if (state.isRunning) return;
-    const code = els.codeInput.value;
+    const code = getEditorValue();
 
     // Prevent executing empty PHP scripts (`<?php` + comments/whitespace only)
     if (isEffectivelyEmptyPhp(code)) {
@@ -1194,6 +1761,20 @@
   }
 
   function insertAtCursor(text) {
+    if (monacoEditor && monacoApi) {
+      const sel = monacoEditor.getSelection();
+      if (sel) {
+        monacoEditor.executeEdits('better-tinker', [{
+          range: sel,
+          text,
+          forceMoveMarkers: true
+        }]);
+      }
+      monacoEditor.focus();
+      onEditorChanged();
+      ensureCaretVisible();
+      return;
+    }
     const s = els.codeInput.selectionStart || els.codeInput.value.length;
     const e = els.codeInput.selectionEnd || s;
     const v = els.codeInput.value;
@@ -1358,7 +1939,7 @@
       b.addEventListener('click', () => {
         const item = hist[Number(b.dataset.idx || 0)];
         if (item) {
-          els.codeInput.value = item.code;
+          setEditorValue(item.code, true);
           els.libraryDrawer.style.display = 'none';
           els.btnLibraryToggle.classList.remove('active');
           onEditorChanged();
@@ -1384,6 +1965,11 @@
     els.editorStage.style.setProperty('--editor-line-height', `${lh}px`);
     els.fontSizeLabel.textContent = `${fs}px`;
 
+    if (monacoEditor && monacoApi) {
+      monacoApi.editor.setTheme(isDark ? 'bt-dark' : 'bt-light');
+      monacoEditor.updateOptions({ fontSize: fs, lineHeight: lh });
+    }
+
     const isVert = state.preferences.splitDirection === 'vertical';
     els.workspaceSplit.classList.toggle('vertical', isVert);
     if (els.iconSplitHorizontal && els.iconSplitVertical) {
@@ -1401,7 +1987,7 @@
 
   function onEditorChanged() {
     const tab = getActiveTab();
-    if (tab) tab.code = els.codeInput.value;
+    if (tab) tab.code = getEditorValue();
     state.errorLine = null;
     updateCursorStatus();
     renderEditorOverlay();
@@ -1587,6 +2173,24 @@
     els.btnAddTab.addEventListener('click', () => addTab());
 
     els.btnInsertMagic.addEventListener('click', () => {
+      if (monacoEditor && monacoApi) {
+        const model = monacoEditor.getModel();
+        const pos = monacoEditor.getPosition();
+        if (model && pos) {
+          const lineTxt = model.getLineContent(pos.lineNumber) || '';
+          if (!/\/\/\s*\?/.test(lineTxt) && lineTxt.trim() !== '' && !lineTxt.trim().startsWith('<?')) {
+            const suffix = lineTxt.trim().endsWith(';') ? ' //?' : '; //?';
+            const colEnd = lineTxt.length + 1;
+            monacoEditor.executeEdits('better-tinker', [{
+              range: new monacoApi.Range(pos.lineNumber, colEnd, pos.lineNumber, colEnd),
+              text: suffix,
+              forceMoveMarkers: true
+            }]);
+          }
+        }
+        monacoEditor.focus();
+        return;
+      }
       const pos = els.codeInput.selectionStart || 0;
       const val = els.codeInput.value;
       const lineEnd = val.indexOf('\n', pos);
@@ -1743,8 +2347,11 @@
     els.btnCloseSnippetModal.addEventListener('click', () => (els.snippetModal.style.display = 'none'));
     els.btnConfirmSaveSnippet.addEventListener('click', () => {
       const title = els.snippetTitleInput.value.trim() || `Snippet ${state.savedSnippets.length + 1}`;
-      state.savedSnippets.unshift({ id: 'snip-' + Date.now(), title, code: els.codeInput.value });
+      state.savedSnippets.unshift({ id: 'snip-' + Date.now(), title, code: getEditorValue() });
       els.snippetModal.style.display = 'none';
+      if (state.librarySubTab === 'snippets' && els.libraryDrawer.style.display !== 'none') {
+        renderLibraryDrawer();
+      }
       scheduleSave();
       showToast('Snippet saved');
     });
@@ -1834,10 +2441,12 @@
   }
 
   async function init() {
+    await initMonacoEditor();
     bindEvents();
     const res = await api('/api/status');
 
     state.phpBinaries = res.php_binaries || [];
+    state.phpSymbols = res.php_symbols || { functions: [], classes: [], constants: [] };
     state.dockerAvailable = Boolean(res.docker?.available);
     state.containers = res.docker?.containers || [];
 
@@ -1864,7 +2473,7 @@
     renderTabs();
 
     const active = getActiveTab();
-    els.codeInput.value = active ? active.code : "<?php\n\n";
+    setEditorValue(active ? active.code : "<?php\n\n", true);
     renderEditorOverlay();
     await refreshIntrospection();
   }

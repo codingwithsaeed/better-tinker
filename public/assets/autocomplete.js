@@ -143,6 +143,33 @@
     { name: 'timestamp', insert: 'timestamp', sig: 'int', detail: 'Unix epoch seconds', kind: 'Property' }
   ];
 
+  const PHP_CONSTRUCTS = [
+    { label: 'echo', insert: 'echo ', kind: 'Keyword', sig: '(string ...$expressions): void', detail: 'Output one or more strings', boost: 40 },
+    { label: 'print', insert: 'print ', kind: 'Keyword', sig: '(string $expression): int', detail: 'Output a string', boost: 28 },
+    { label: 'isset', insert: 'isset()', cursorBack: 1, kind: 'Keyword', sig: '(mixed $var, mixed ...$vars): bool', detail: 'Check if variable is set and not null', boost: 35 },
+    { label: 'empty', insert: 'empty()', cursorBack: 1, kind: 'Keyword', sig: '(mixed $var): bool', detail: 'Check if variable is empty', boost: 35 },
+    { label: 'unset', insert: 'unset()', cursorBack: 1, kind: 'Keyword', sig: '(mixed $var): void', detail: 'Unset variable', boost: 25 },
+    { label: 'return', insert: 'return ', kind: 'Keyword', detail: 'Return value from script/function', boost: 35 },
+    { label: 'throw', insert: 'throw new \\RuntimeException()', cursorBack: 1, kind: 'Keyword', detail: 'Throw an exception', boost: 25 },
+    { label: 'die', insert: 'die()', cursorBack: 1, kind: 'Keyword', sig: '(string|int $status = 0): never', detail: 'Terminate execution', boost: 20 },
+    { label: 'exit', insert: 'exit()', cursorBack: 1, kind: 'Keyword', sig: '(string|int $status = 0): never', detail: 'Terminate execution', boost: 20 },
+    { label: 'foreach', insert: 'foreach ($items as $item) {\n    \n}', cursorBack: 2, kind: 'Keyword', detail: 'Iterate over array/collection', boost: 35 },
+    { label: 'for', insert: 'for ($i = 0; $i < 10; $i++) {\n    \n}', cursorBack: 2, kind: 'Keyword', detail: 'For loop', boost: 22 },
+    { label: 'while', insert: 'while () {\n    \n}', cursorBack: 6, kind: 'Keyword', detail: 'While loop', boost: 20 },
+    { label: 'if', insert: 'if () {\n    \n}', cursorBack: 6, kind: 'Keyword', detail: 'Conditional branch', boost: 30 },
+    { label: 'match', insert: 'match ($val) {\n    default => null,\n}', cursorBack: 19, kind: 'Keyword', detail: 'PHP 8 match expression', boost: 30 },
+    { label: 'try', insert: 'try {\n    \n} catch (\\Throwable $e) {\n    \n}', cursorBack: 29, kind: 'Keyword', detail: 'Try / catch block', boost: 28 },
+    { label: 'fn', insert: 'fn ($x) => $x', cursorBack: 2, kind: 'Keyword', detail: 'Short arrow function', boost: 32 },
+    { label: 'function', insert: 'function () {\n    \n}', cursorBack: 6, kind: 'Keyword', detail: 'Anonymous or named function', boost: 25 },
+    { label: 'new', insert: 'new ', kind: 'Keyword', detail: 'Instantiate a class', boost: 32 },
+    { label: 'clone', insert: 'clone ', kind: 'Keyword', detail: 'Clone an object', boost: 18 },
+    { label: 'instanceof', insert: 'instanceof ', kind: 'Keyword', detail: 'Check object type', boost: 20 },
+    { label: 'require_once', insert: "require_once '';", cursorBack: 2, kind: 'Keyword', detail: 'Include file once', boost: 18 },
+    { label: 'true', insert: 'true', kind: 'Const', detail: 'Boolean true', boost: 22 },
+    { label: 'false', insert: 'false', kind: 'Const', detail: 'Boolean false', boost: 22 },
+    { label: 'null', insert: 'null', kind: 'Const', detail: 'Null value', boost: 22 }
+  ];
+
   const GLOBAL_HELPERS = [
     { label: 'collect', insert: 'collect([])', cursorBack: 2, kind: 'Function', sig: '($value = []): Collection', detail: 'Create Laravel Collection' },
     { label: 'now', insert: 'now()', kind: 'Function', sig: '(?$tz = null): Carbon', detail: 'Current Carbon timestamp' },
@@ -158,6 +185,19 @@
     { label: 'logger', insert: "logger('')", cursorBack: 2, kind: 'Function', sig: '(?string $message = null)', detail: 'Log debug message' },
     { label: 'filled', insert: 'filled()', cursorBack: 1, kind: 'Function', sig: '(mixed $value): bool', detail: 'Not null / not empty' },
     { label: 'blank', insert: 'blank()', cursorBack: 1, kind: 'Function', sig: '(mixed $value): bool', detail: 'Check if blank' },
+    { label: 'auth', insert: 'auth()', kind: 'Function', sig: '(?string $guard = null)', detail: 'Auth guard instance' },
+    { label: 'request', insert: 'request()', kind: 'Function', sig: '(?string $key = null)', detail: 'Current HTTP request' },
+    { label: 'session', insert: "session('')", cursorBack: 2, kind: 'Function', sig: '($key = null, $default = null)', detail: 'Read/write session' },
+    { label: 'cache', insert: "cache('')", cursorBack: 2, kind: 'Function', sig: '($key = null, $default = null)', detail: 'Cache store helper' },
+    { label: 'str', insert: "str('')", cursorBack: 2, kind: 'Function', sig: '(?string $string = null): Stringable', detail: 'Fluent Stringable helper' },
+    { label: 'view', insert: "view('')", cursorBack: 2, kind: 'Function', sig: '(string $view, array $data = [])', detail: 'Render Blade view' },
+    { label: 'response', insert: 'response()->json([])', cursorBack: 2, kind: 'Function', sig: '($content = "", int $status = 200)', detail: 'HTTP response factory' },
+    { label: 'abort', insert: 'abort(404)', cursorBack: 1, kind: 'Function', sig: '(int $code, string $message = "")', detail: 'Throw HTTP exception' },
+    { label: 'abort_if', insert: 'abort_if(false, 404)', kind: 'Function', sig: '(bool $boolean, int $code)', detail: 'Conditional abort' },
+    { label: 'throw_if', insert: "throw_if(false, \\RuntimeException::class, '')", cursorBack: 2, kind: 'Function', sig: '($condition, $exception)', detail: 'Throw if truthy' },
+    { label: 'tap', insert: 'tap($value, fn ($v) => null)', kind: 'Function', sig: '($value, ?callable $cb = null)', detail: 'Tap value and return it' },
+    { label: 'rescue', insert: 'rescue(fn () => null)', kind: 'Function', sig: '(callable $cb, $rescue = null)', detail: 'Catch exception & return fallback' },
+    { label: 'bcrypt', insert: "bcrypt('')", cursorBack: 2, kind: 'Function', sig: '(string $value): string', detail: 'Hash password' },
     { label: 'data_get', insert: "data_get($target, '')", cursorBack: 2, kind: 'Function', sig: '($target, $key, $default = null)', detail: 'Dot-notation getter' },
     { label: 'retry', insert: 'retry(3, fn () => null, 100)', kind: 'Function', sig: '(int $times, callable $cb, int $sleepMs = 0)', detail: 'Retry callback' },
     { label: 'array_map', insert: 'array_map(fn ($x) => $x, )', cursorBack: 1, kind: 'PHP', sig: '(?callable $cb, array $arr): array', detail: 'Map array elements' },
@@ -250,8 +290,60 @@
     Artisan: {
       call: "('optimize:clear')",
       output: '()'
+    },
+    Route: {
+      getRoutes: '()',
+      currentRouteName: '()',
+      has: "('')"
+    },
+    Log: {
+      info: "('')",
+      warning: "('')",
+      error: "('')",
+      debug: "('')"
+    },
+    Queue: {
+      size: "('default')",
+      push: '(new \\stdClass())'
+    },
+    Validator: {
+      make: '($data, $rules)'
     }
   };
+
+  const BUILTIN_CLASS_METHODS = {
+    Throwable: [
+      { name: 'getMessage', insert: 'getMessage()', sig: '(): string', detail: 'Exception message' },
+      { name: 'getCode', insert: 'getCode()', sig: '(): int|string', detail: 'Exception code' },
+      { name: 'getFile', insert: 'getFile()', sig: '(): string', detail: 'File path' },
+      { name: 'getLine', insert: 'getLine()', sig: '(): int', detail: 'Line number' },
+      { name: 'getTrace', insert: 'getTrace()', sig: '(): array', detail: 'Stack trace array' },
+      { name: 'getTraceAsString', insert: 'getTraceAsString()', sig: '(): string', detail: 'Formatted stack trace' },
+      { name: 'getPrevious', insert: 'getPrevious()', sig: '(): ?Throwable', detail: 'Previous exception' }
+    ],
+    PDO: [
+      { name: 'prepare', insert: "prepare('')", cursorBack: 2, sig: '(string $query): PDOStatement', detail: 'Prepare SQL statement' },
+      { name: 'query', insert: "query('')", cursorBack: 2, sig: '(string $query): PDOStatement', detail: 'Execute SQL query' },
+      { name: 'exec', insert: "exec('')", cursorBack: 2, sig: '(string $statement): int', detail: 'Execute SQL statement' },
+      { name: 'beginTransaction', insert: 'beginTransaction()', sig: '(): bool', detail: 'Start transaction' },
+      { name: 'commit', insert: 'commit()', sig: '(): bool', detail: 'Commit transaction' },
+      { name: 'rollBack', insert: 'rollBack()', sig: '(): bool', detail: 'Roll back transaction' },
+      { name: 'lastInsertId', insert: 'lastInsertId()', sig: '(?string $name = null): string', detail: 'Last inserted ID' }
+    ],
+    SplFileInfo: [
+      { name: 'getFilename', insert: 'getFilename()', sig: '(): string', detail: 'Base filename' },
+      { name: 'getPathname', insert: 'getPathname()', sig: '(): string', detail: 'Full file path' },
+      { name: 'getRealPath', insert: 'getRealPath()', sig: '(): string|false', detail: 'Canonicalized path' },
+      { name: 'getExtension', insert: 'getExtension()', sig: '(): string', detail: 'File extension' },
+      { name: 'getSize', insert: 'getSize()', sig: '(): int|false', detail: 'Size in bytes' },
+      { name: 'isFile', insert: 'isFile()', sig: '(): bool', detail: 'True if regular file' },
+      { name: 'isDir', insert: 'isDir()', sig: '(): bool', detail: 'True if directory' }
+    ]
+  };
+  BUILTIN_CLASS_METHODS.Exception = BUILTIN_CLASS_METHODS.Throwable;
+  BUILTIN_CLASS_METHODS.RuntimeException = BUILTIN_CLASS_METHODS.Throwable;
+  BUILTIN_CLASS_METHODS.InvalidArgumentException = BUILTIN_CLASS_METHODS.Throwable;
+  BUILTIN_CLASS_METHODS.Error = BUILTIN_CLASS_METHODS.Throwable;
 
   const COLUMN_STRING_FUNCS = new Set([
     'where', 'orWhere', 'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull',
@@ -376,6 +468,7 @@
       if (idxMap.modelsByName.has(clsName)) return { kind: 'Model', model: clsName };
       if (idxMap.classesByName.has(clsName)) return { kind: 'Class', className: clsName };
       if (clsName === 'Carbon' || clsName === 'DateTime' || clsName === 'DateTimeImmutable') return { kind: 'Carbon' };
+      if (BUILTIN_CLASS_METHODS[clsName]) return { kind: 'BuiltinClass', className: clsName };
     }
 
     // Model static chain: `User::...` or `\App\Models\User::...`
@@ -392,6 +485,14 @@
       if (idxMap.classesByName.has(rootCls)) {
         return { kind: 'Class', className: rootCls };
       }
+    }
+
+    // Direct Model / Class reference: `User` or `\App\Models\User`
+    const directModelMatch = clean.match(/^\\?(?:App\\Models\\)?([A-Za-z_][A-Za-z0-9_]*)$/);
+    if (directModelMatch) {
+      const cls = directModelMatch[1];
+      if (idxMap.modelsByName.has(cls)) return { kind: 'Model', model: cls };
+      if (idxMap.classesByName.has(cls)) return { kind: 'Class', className: cls };
     }
 
     // Variable chain: `$var->foo()->bar`
@@ -487,23 +588,136 @@
       }
     }
 
+    // Pass 4: `catch (\Throwable $e)` / `catch (Exception $e)`
+    const catchRegex = /catch\s*\(\s*\\?(?:[A-Za-z0-9_]+\\)*([A-Za-z_][A-Za-z0-9_]*)\s+(\$[A-Za-z_][A-Za-z0-9_]*)\s*\)/g;
+    let exm;
+    while ((exm = catchRegex.exec(fullCode)) !== null) {
+      if (BUILTIN_CLASS_METHODS[exm[1]]) {
+        varTypes.set(exm[2], { kind: 'BuiltinClass', className: exm[1] });
+      }
+    }
+
     return { allVars, varTypes };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Code Context Scanner (Comment & String Literal Tracker)
+  // ---------------------------------------------------------------------------
+  function getCodeContextAt(code, offset) {
+    let inSingle = false;
+    let inDouble = false;
+    let inLineComment = false;
+    let inBlockComment = false;
+
+    for (let i = 0; i < offset; i++) {
+      const ch = code[i];
+      const next = i + 1 < offset ? code[i + 1] : '';
+
+      if (inLineComment) {
+        if (ch === '\n') {
+          inLineComment = false;
+        }
+        continue;
+      }
+
+      if (inBlockComment) {
+        if (ch === '*' && next === '/') {
+          inBlockComment = false;
+          i++; // skip /
+        }
+        continue;
+      }
+
+      if (inSingle) {
+        if (ch === '\'') {
+          let backslashes = 0;
+          let k = i - 1;
+          while (k >= 0 && code[k] === '\\') {
+            backslashes++;
+            k--;
+          }
+          if (backslashes % 2 === 0) {
+            inSingle = false;
+          }
+        }
+        continue;
+      }
+
+      if (inDouble) {
+        if (ch === '"') {
+          let backslashes = 0;
+          let k = i - 1;
+          while (k >= 0 && code[k] === '\\') {
+            backslashes++;
+            k--;
+          }
+          if (backslashes % 2 === 0) {
+            inDouble = false;
+          }
+        }
+        continue;
+      }
+
+      if (ch === '/' && next === '/') {
+        inLineComment = true;
+        i++;
+      } else if (ch === '#') {
+        inLineComment = true;
+      } else if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        i++;
+      } else if (ch === '\'') {
+        inSingle = true;
+      } else if (ch === '"') {
+        inDouble = true;
+      }
+    }
+
+    return {
+      inString: inSingle || inDouble,
+      inSingle,
+      inDouble,
+      inComment: inLineComment || inBlockComment
+    };
   }
 
   // ---------------------------------------------------------------------------
   // Main Completion Resolver
   // ---------------------------------------------------------------------------
-  function getCompletions({ fullCode, cursorOffset, introspection, forceOpen }) {
+  function getCompletions({ fullCode, cursorOffset, introspection, phpSymbols, forceOpen }) {
     const intro = introspection || {};
+    const builtinPhp = phpSymbols || { functions: [], classes: [], constants: [] };
     const idxMap = buildIndexes(intro);
     const { allVars, varTypes } = inferVariablesInCode(fullCode, idxMap);
 
     const before = fullCode.slice(0, cursorOffset);
     const currentLine = before.split('\n').pop() || '';
 
-    // Do not auto-pop inside comments unless forced
-    if (!forceOpen && /^\s*(\/\/|#)/.test(currentLine)) {
+    const codeCtx = getCodeContextAt(fullCode, cursorOffset);
+
+    // Do not auto-pop inside comments (single-line //, # or block /* ... */) unless forced
+    if (!forceOpen && (codeCtx.inComment || /^\s*(\/\/|#)/.test(currentLine))) {
       return null;
+    }
+
+    // -------------------------------------------------------------------------
+    // 0. PHP Open Tags (`<`, `<?`, `<?p`, `<?ph`, `<?=`)
+    // -------------------------------------------------------------------------
+    if (!codeCtx.inString) {
+      const openTagMatch = before.match(/(<\?(?:p(?:h(?:p)?)?|=)?)$/i)
+        || (/^\s*<$/.test(currentLine) ? before.match(/(<)$/) : null);
+      if (openTagMatch) {
+        const typed = openTagMatch[1];
+        if (!forceOpen && typed.toLowerCase() === '<?php') {
+          return null;
+        }
+        const replaceStart = cursorOffset - typed.length;
+        const tagCandidates = [
+          { label: '<?php', insert: '<?php\n\n', kind: 'Tag', detail: 'PHP open tag', boost: 100 },
+          { label: '<?=', insert: '<?= ', kind: 'Tag', detail: 'PHP short echo tag', boost: 40 }
+        ];
+        return rankAndSlice(tagCandidates, typed, [replaceStart, cursorOffset]);
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -621,6 +835,41 @@
           return rankAndSlice(items, strQuery, [replaceStart, cursorOffset]);
         }
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // Guard: Prevent arbitrary completions inside string literals
+    // -------------------------------------------------------------------------
+    // If the cursor is currently inside a string literal and Section 2 did not match
+    // a known smart string context (config/route/table/relation/column),
+    // do NOT leak general functions, classes, or keywords into the string!
+    // Exception: Variable interpolation inside double-quoted strings (e.g. "$user").
+    if (codeCtx.inString) {
+      if (codeCtx.inDouble) {
+        const varMatch = before.match(/(\$[A-Za-z0-9_]*)$/);
+        if (varMatch) {
+          const vQuery = varMatch[1];
+          const replaceStart = cursorOffset - vQuery.length;
+          const items = [];
+          for (const v of allVars) {
+            if (v === vQuery) continue;
+            const t = varTypes.get(v);
+            const typeDesc = t ? (t.model ? `${t.kind}<${t.model}>` : (t.className || t.kind)) : 'local var';
+            items.push({
+              label: v,
+              insert: v,
+              kind: 'Variable',
+              detail: typeDesc,
+              boost: t ? 30 : 10
+            });
+          }
+          if (items.length > 0) {
+            return rankAndSlice(items, vQuery, [replaceStart, cursorOffset]);
+          }
+        }
+      }
+
+      return null;
     }
 
     // -------------------------------------------------------------------------
@@ -916,6 +1165,20 @@
           return rankAndSlice(items, propQuery, [replaceStart, cursorOffset]);
         }
 
+        if (exprType?.kind === 'BuiltinClass' && BUILTIN_CLASS_METHODS[exprType.className]) {
+          for (const bm of BUILTIN_CLASS_METHODS[exprType.className]) {
+            items.push({
+              label: bm.name,
+              insert: bm.insert,
+              cursorBack: bm.cursorBack || 0,
+              kind: 'Method',
+              sig: bm.sig,
+              detail: exprType.className
+            });
+          }
+          return rankAndSlice(items, propQuery, [replaceStart, cursorOffset]);
+        }
+
         // Unknown receiver fallback: combine most useful Model + Builder + Collection methods
         const fallbackMap = new Map();
         for (const list of [ELOQUENT_BUILDER_METHODS, COLLECTION_METHODS, MODEL_INSTANCE_METHODS, CARBON_METHODS]) {
@@ -1019,9 +1282,49 @@
       });
     }
 
-    // Global Laravel & PHP Helpers
+    // PHP Language Constructs & Keywords (`echo`, `isset`, `foreach`, `match`, etc.)
+    for (const kw of PHP_CONSTRUCTS) {
+      items.push(kw);
+    }
+
+    // Global Laravel & Curated PHP Helpers (prioritized with higher boost)
+    const seenHelpers = new Set();
     for (const h of GLOBAL_HELPERS) {
-      items.push(h);
+      seenHelpers.add(h.label);
+      items.push({ ...h, boost: (h.boost || 0) + 35 });
+    }
+
+    // Full Built-in PHP Functions (str_*, array_*, mb_*, json_*, date*, etc.)
+    for (const fn of (builtinPhp.functions || [])) {
+      if (seenHelpers.has(fn.name)) continue;
+      items.push({
+        label: fn.name,
+        insert: `${fn.name}()`,
+        cursorBack: fn.hasParams ? 1 : 0,
+        kind: 'PHP',
+        sig: fn.sig || '()',
+        detail: 'PHP built-in'
+      });
+    }
+
+    // Built-in PHP Classes (DateTime, DateTimeImmutable, PDO, Exception, etc.)
+    for (const clsName of (builtinPhp.classes || [])) {
+      items.push({
+        label: clsName,
+        insert: clsName,
+        kind: 'Class',
+        detail: 'PHP class'
+      });
+    }
+
+    // Common Built-in PHP Constants (PHP_VERSION, PHP_EOL, JSON_PRETTY_PRINT, etc.)
+    for (const cName of (builtinPhp.constants || [])) {
+      items.push({
+        label: cName,
+        insert: cName,
+        kind: 'Const',
+        detail: 'PHP constant'
+      });
     }
 
     return rankAndSlice(items, word, [replaceStart, cursorOffset]);
@@ -1064,7 +1367,7 @@
     const seen = new Set();
 
     for (const item of candidates) {
-      const key = `${item.label}|${item.kind}`;
+      const key = item.label;
       if (seen.has(key)) continue;
       const baseScore = scoreMatch(item.label, query);
       if (baseScore <= 0) continue;
