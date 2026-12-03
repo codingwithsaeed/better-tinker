@@ -90,24 +90,36 @@ final class DockerRunner
      */
     public function run(string $phpPayload, string $container, ?string $workdir = null, ?string $phpBinInContainer = null, ?int $timeout = null): array
     {
+        $container = trim($container);
+        if ($container === '') {
+            return PayloadGenerator::parseOutput('', 'Please select a running Docker container first.', 1);
+        }
+        if (!preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/', $container)) {
+            return PayloadGenerator::parseOutput('', 'Invalid Docker container name.', 1);
+        }
+
+        $workdir = trim($workdir ?? '');
+        if (str_starts_with($workdir, '-') || preg_match('/[\x00-\x1f\x7f]/', $workdir)) {
+            return PayloadGenerator::parseOutput('', 'Invalid Docker working directory.', 1);
+        }
+        $phpBinInContainer = trim($phpBinInContainer ?? '');
+        if (str_starts_with($phpBinInContainer, '-') || preg_match('/[\s\x00-\x1f\x7f]/', $phpBinInContainer)) {
+            return PayloadGenerator::parseOutput('', 'Invalid PHP binary path for container.', 1);
+        }
+
         $dockerBin = EnvFinder::findDockerBinary();
         if ($dockerBin === null) {
             return PayloadGenerator::parseOutput('', 'Docker CLI binary was not found on this machine.', 1);
         }
 
-        $container = trim($container);
-        if ($container === '') {
-            return PayloadGenerator::parseOutput('', 'Please select a running Docker container first.', 1);
-        }
-
         $cmd = [$dockerBin, 'exec', '-i'];
-        if ($workdir !== null && trim($workdir) !== '') {
+        if ($workdir !== '') {
             $cmd[] = '-w';
-            $cmd[] = trim($workdir);
+            $cmd[] = $workdir;
         }
 
         $cmd[] = $container;
-        $cmd[] = ($phpBinInContainer !== null && trim($phpBinInContainer) !== '') ? trim($phpBinInContainer) : 'php';
+        $cmd[] = $phpBinInContainer !== '' ? $phpBinInContainer : 'php';
         $cmd[] = '-d';
         $cmd[] = 'memory_limit=512M';
 

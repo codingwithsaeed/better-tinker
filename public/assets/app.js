@@ -69,6 +69,7 @@
 
   let saveTimer = null;
   let autoRunTimer = null;
+  let pendingAutoRun = false;
 
   const $ = (id) => document.getElementById(id);
 
@@ -1361,7 +1362,11 @@
   // Execution & Output Cards
   // ---------------------------------------------------------------------------
   async function executeCode(isAuto = false) {
-    if (state.isRunning) return;
+    if (state.isRunning) {
+      if (isAuto) pendingAutoRun = true;
+      return;
+    }
+    if (!isAuto) pendingAutoRun = false;
     const code = getEditorValue();
 
     // Prevent executing empty PHP scripts (`<?php` + comments/whitespace only)
@@ -1423,10 +1428,14 @@
       renderOutput(res);
 
       if (!isAuto && !isEffectivelyEmptyPhp(code)) {
+        const targetLabel = currentTargetShortName();
+        if (state.history[0]?.code === code && state.history[0].targetLabel === targetLabel) {
+          state.history.shift();
+        }
         state.history.unshift({
           id: 'hist-' + Date.now(),
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          targetLabel: currentTargetShortName(),
+          targetLabel,
           ok: Boolean(res.ok),
           exec_ms: res.meta?.exec_ms ?? 0,
           query_count: res.meta?.query_count ?? 0,
@@ -1437,13 +1446,17 @@
           renderLibraryDrawer();
         }
       }
-    } catch (_) {
-      showToast('Failed to reach local runner');
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Failed to reach local runner');
     } finally {
       state.isRunning = false;
       els.btnRun.classList.remove('running');
       els.runIconPlay.style.display = 'inline';
       els.runSpinner.style.display = 'none';
+      if (pendingAutoRun && state.preferences.autoRun) {
+        pendingAutoRun = false;
+        executeCode(true);
+      }
     }
   }
 

@@ -204,7 +204,17 @@ final class ApiController
             'constants' => array_slice($constants, 0, 250),
         ];
 
-        @file_put_contents($cacheFile, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json !== false) {
+            $cacheDir = dirname($cacheFile);
+            if (!is_dir($cacheDir)) {
+                @mkdir($cacheDir, 0775, true);
+            }
+            $tmpFile = $cacheFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
+            if (@file_put_contents($tmpFile, $json, LOCK_EX) !== strlen($json) || !@rename($tmpFile, $cacheFile)) {
+                @unlink($tmpFile);
+            }
+        }
 
         return $payload;
     }

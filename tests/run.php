@@ -22,6 +22,7 @@ spl_autoload_register(static function (string $class) use ($rootDir): void {
 });
 
 use BetterTinker\Engine\CodeTransformer;
+use BetterTinker\Engine\DockerRunner;
 use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
 use BetterTinker\Http\ApiController;
@@ -155,6 +156,18 @@ try {
     $reloaded = (new Storage($tmpStorage))->load();
     btAssert(($reloaded['preferences']['theme'] ?? null) === 'light', 'Storage persists preferences atomically');
     btAssert(($reloaded['savedSnippets'][0]['title'] ?? null) === 'Test', 'Storage persists savedSnippets atomically');
+
+    $first = ['code' => '1', 'targetLabel' => 'local', 'id' => 'old'];
+    $repeat = array_replace($first, ['id' => 'new']);
+    $otherTarget = array_replace($repeat, ['targetLabel' => 'container']);
+    $otherCode = array_replace($otherTarget, ['code' => '2']);
+    foreach ([$first, $repeat, $otherTarget, $otherCode, $first] as $entry) {
+        $storage->appendHistory($entry);
+    }
+    btAssert(
+        $storage->load()['history'] === [$first, $otherCode, $otherTarget, $repeat],
+        'History replaces consecutive duplicates and preserves distinct entries and later repeats'
+    );
 } finally {
     btRemoveDir($tmpStorage);
 }
@@ -177,7 +190,22 @@ btAssert(
     'LocalRunner captures child exit code 7 before proc_close()'
 );
 
-echo "\n6. ApiController Origin & Header Guard Tests\n";
+echo "\n6. DockerRunner Input Validation Tests\n";
+$docker = new DockerRunner();
+foreach ([
+    [' ', null, null, 'Please select a running Docker container first.'],
+    ['--privileged', null, null, 'Invalid Docker container name.'],
+    ['bad container', null, null, 'Invalid Docker container name.'],
+    ['app', '--evil', null, 'Invalid Docker working directory.'],
+    ['app', "/var/\0www", null, 'Invalid Docker working directory.'],
+    ['app', null, '-r', 'Invalid PHP binary path for container.'],
+    ['app', null, 'php cli', 'Invalid PHP binary path for container.'],
+] as [$container, $workdir, $phpBin, $message]) {
+    $result = $docker->run('', $container, $workdir, $phpBin);
+    btAssert($result['ok'] === false && $result['exception']['message'] === $message, $message);
+}
+
+echo "\n7. ApiController Symbol Cache, Origin & Header Guard Tests\n";
 $tmpApiStorage = sys_get_temp_dir() . '/bt_test_api_' . bin2hex(random_bytes(4));
 $savedServer = $_SERVER;
 try {
@@ -186,6 +214,23 @@ try {
         'max_history_items' => 10,
         'default_timeout_seconds' => 10,
     ]);
+    rmdir($tmpApiStorage);
+    $symbolsMethod = new ReflectionMethod(ApiController::class, 'getPhpBuiltinSymbols');
+    $symbolsMethod->setAccessible(true);
+    $symbols = $symbolsMethod->invoke($controller);
+    btAssert(
+        in_array('strlen', array_column($symbols['functions'], 'name'), true)
+        && in_array('stdClass', $symbols['classes'], true)
+        && !empty($symbols['constants']) && is_array($symbols['constants']),
+        'Built-in symbols include functions, classes and constants'
+    );
+    $cacheFile = $tmpApiStorage . '/php_symbols_' . PHP_VERSION . '.json';
+    btAssert(
+        is_file($cacheFile) && json_decode((string) file_get_contents($cacheFile), true) === $symbols,
+        'Symbol cache recreates its directory and stores the complete JSON payload'
+    );
+    btAssert(glob($tmpApiStorage . '/*.tmp.*') === [], 'Symbol cache leaves no temporary files');
+
     $refMethod = new ReflectionMethod(ApiController::class, 'isAuthorizedRequest');
     $refMethod->setAccessible(true);
 
@@ -210,7 +255,7 @@ try {
     btRemoveDir($tmpApiStorage);
 }
 
-echo "\n7. Router Security & MIME Checks\n";
+echo "\n8. Router Security & MIME Checks\n";
 $routerSrc = (string) file_get_contents($rootDir . '/router.php');
 btAssert(
     str_contains($routerSrc, 'rtrim($publicDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR'),
