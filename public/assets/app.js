@@ -126,6 +126,10 @@
     btnCopyResult: $('btnCopyResult'),
     resultContent: $('resultContent'),
     queriesContent: $('queriesContent'),
+    outputFilterBar: $('outputFilterBar'),
+    outputSearchInput: $('outputSearchInput'),
+    queriesFilterBar: $('queriesFilterBar'),
+    querySearchInput: $('querySearchInput'),
     modelsContent: $('modelsContent'),
     modelSearchInput: $('modelSearchInput'),
     libraryDrawer: $('libraryDrawer'),
@@ -162,6 +166,8 @@
     btnConfirmSaveSnippet: $('btnConfirmSaveSnippet'),
     toast: $('toast')
   };
+
+  const output = window.BetterTinkerOutput.createRenderer({ els, escapeHtml, shortClass, jumpToEditorLine, showToast });
 
   async function api(path, method = 'GET', body = null, signal = null) {
     const opts = {
@@ -1263,14 +1269,7 @@
       renderEditorOverlay();
       if (!isAuto) {
         state.lastResult = null;
-        els.telemetryBar.style.display = 'none';
-        els.badgeQueries.style.display = 'none';
-        els.resultContent.innerHTML = `
-          <div class="empty-placeholder">
-            <div class="empty-heading">Nothing to evaluate</div>
-            <div class="empty-sub">Write a PHP expression or Laravel query first, then press <code>⌘ + Enter</code>.</div>
-          </div>
-        `;
+        output.clearOutput('Nothing to evaluate', 'Write a PHP expression or Laravel query first.');
         showToast('Write some PHP code first');
       }
       return;
@@ -1325,7 +1324,7 @@
       state.errorLine = res.exception ? Number(res.exception.line || 1) : null;
 
       renderEditorOverlay();
-      renderOutput(res);
+      output.renderOutput(res);
 
       if (!isAuto && !isEffectivelyEmptyPhp(code)) {
         const targetLabel = currentTargetShortName();
@@ -1368,203 +1367,8 @@
     state.lastResult = null;
     state.magicByLine = {};
     state.errorLine = null;
-    els.telemetryBar.style.display = 'none';
-    els.badgeQueries.style.display = 'none';
-    els.resultContent.innerHTML = `
-      <div class="empty-placeholder">
-        <div class="empty-heading">Output cleared</div>
-        <div class="empty-sub">Press Cmd + Enter to evaluate again.</div>
-      </div>
-    `;
+    output.clearOutput();
     renderEditorOverlay();
-  }
-
-  function renderOutput(res) {
-    const meta = res.meta || {};
-    els.telemetryBar.style.display = 'flex';
-    els.telemetryRollback.style.display = meta.tx_rolled_back ? 'inline-block' : 'none';
-    els.telemetryStats.textContent = `${meta.exec_ms ?? 0} ms · ${meta.memory_mb ?? 0} MB`;
-
-    const qCount = (res.queries || []).length;
-    const dupCount = meta.duplicate_query_count || 0;
-    els.badgeQueries.style.display = qCount > 0 ? 'inline-block' : 'none';
-    els.badgeQueries.textContent = String(qCount);
-    els.badgeQueries.className = `tab-counter ${dupCount > 0 ? 'warn' : ''}`;
-
-    const blocks = [];
-
-    if (meta.boot_error) {
-      blocks.push(`<div class="warn-strip">Bootstrap warning: ${escapeHtml(meta.boot_error)}</div>`);
-    }
-
-    if (res.exception) {
-      const ex = res.exception;
-      const traceRows = (ex.trace || []).map((t) =>
-        `<div>${escapeHtml(t.call || '')} <span class="val-null">${escapeHtml(t.file)}:${t.line}</span></div>`
-      ).join('');
-
-      blocks.push(`
-        <div class="err-block">
-          <div class="err-head">
-            <span class="err-class">${escapeHtml(ex.class || 'Error')}</span>
-            <button class="jump-pill" data-jump="${ex.line || 1}" type="button">Line ${ex.line || 1}</button>
-          </div>
-          <div class="err-msg">${escapeHtml(ex.message || '')}</div>
-          ${traceRows ? `<div class="err-trace">${traceRows}</div>` : ''}
-        </div>
-      `);
-    }
-
-    if (res.stdout && String(res.stdout).trim() !== '') {
-      blocks.push(`
-        <div class="out-block">
-          <div class="out-label-row"><span class="out-label">Console Output (echo / print)</span></div>
-          <pre class="out-mono stdout-pre">${escapeHtml(res.stdout)}</pre>
-        </div>
-      `);
-    }
-
-    if (Array.isArray(res.dumps) && res.dumps.length > 0) {
-      res.dumps.forEach((d) => {
-        blocks.push(`
-          <div class="out-block">
-            <div class="out-label-row">
-              <span class="out-label">Dump${d.line ? ` · Line ${d.line}` : ''}</span>
-              ${d.line ? `<button class="jump-pill" data-jump="${d.line}" type="button">Line ${d.line}</button>` : ''}
-            </div>
-            <div class="out-mono tree-root">${renderValueTree(d.value, 0, true)}</div>
-          </div>
-        `);
-      });
-    }
-
-    if (res.has_result && !(res.result === null && (res.stdout || (res.dumps && res.dumps.length)))) {
-      blocks.push(`
-        <div class="out-block">
-          <div class="out-label-row"><span class="out-label">Return Value</span></div>
-          <div class="out-mono tree-root">${renderValueTree(res.result, 0, true)}</div>
-        </div>
-      `);
-    }
-
-    els.resultContent.innerHTML = blocks.length > 0
-      ? blocks.join('')
-      : `<div class="empty-placeholder"><div class="empty-heading">Executed (${meta.exec_ms ?? 0} ms)</div><div class="empty-sub">Statement finished with no return value or console output.</div></div>`;
-
-    els.resultContent.querySelectorAll('[data-jump]').forEach((b) => {
-      b.addEventListener('click', () => jumpToEditorLine(Number(b.dataset.jump || 1)));
-    });
-
-    renderQueries(res.queries || [], meta);
-  }
-
-  function renderValueTree(val, depth = 0, openDefault = false) {
-    if (val === null) return `<span class="val-null">null</span>`;
-    if (typeof val === 'boolean') return `<span class="val-bool">${val ? 'true' : 'false'}</span>`;
-    if (typeof val === 'number') return `<span class="val-number">${val}</span>`;
-    if (typeof val === 'string') return `<span class="val-string">${escapeHtml(JSON.stringify(val))}</span>`;
-
-    if (typeof val === 'object') {
-      const openAttr = (openDefault || depth < 1) ? 'open' : '';
-
-      if (val.__type === 'datetime') {
-        return `<span class="val-class">${escapeHtml(shortClass(val.class))}</span> <span class="val-string">"${escapeHtml(val.formatted)}"</span> <span class="val-meta">${escapeHtml(val.timezone || '')}</span>`;
-      }
-
-      if (val.__type === 'enum') {
-        const v = val.value !== null && val.value !== undefined ? ` = ${JSON.stringify(val.value)}` : '';
-        return `<span class="val-class">${escapeHtml(val.class)}::${escapeHtml(val.name)}</span><span class="val-number">${escapeHtml(v)}</span>`;
-      }
-
-      if (val.__type === 'eloquent_model') {
-        const attrs = Object.entries(val.attributes?.items || {});
-        const rels = Object.entries(val.relations?.items || {});
-        return `
-          <details ${openAttr}>
-            <summary class="tree-summary">
-              <span class="tree-caret">▶</span>
-              <span class="val-class">${escapeHtml(val.class)}</span>
-              <span class="val-meta">#${escapeHtml(val.key ?? 'new')} · ${escapeHtml(val.table || '')}</span>
-            </summary>
-            <div class="tree-node">
-              ${attrs.map(([k, v]) => `<div><span class="val-key">${escapeHtml(k)}</span>: ${renderValueTree(v, depth + 1, false)}</div>`).join('')}
-              ${rels.map(([k, v]) => `<div><span class="val-class">${escapeHtml(k)}</span>: ${renderValueTree(v, depth + 1, false)}</div>`).join('')}
-            </div>
-          </details>
-        `;
-      }
-
-      if (val.__type === 'collection' || val.__type === 'array') {
-        const isCol = val.__type === 'collection';
-        const entries = Object.entries(val.items || {});
-        const label = isCol
-          ? `<span class="val-class">${escapeHtml(shortClass(val.class))}</span> <span class="val-meta">(${val.count} items)</span>`
-          : `<span class="val-meta">array(${val.count})</span>`;
-
-        if (!entries.length) return `${label} <span class="val-null">[]</span>`;
-
-        return `
-          <details ${openAttr}>
-            <summary class="tree-summary"><span class="tree-caret">▶</span> ${label}</summary>
-            <div class="tree-node">
-              ${entries.map(([k, v]) => `<div><span class="val-key">${escapeHtml(k)}</span> => ${renderValueTree(v, depth + 1, false)}</div>`).join('')}
-              ${val.truncated ? `<div class="val-null">… ${val.count - entries.length} more</div>` : ''}
-            </div>
-          </details>
-        `;
-      }
-
-      if (val.__type === 'object') {
-        const entries = Object.entries(val.properties || {});
-        return `
-          <details ${openAttr}>
-            <summary class="tree-summary">
-              <span class="tree-caret">▶</span>
-              <span class="val-class">${escapeHtml(val.class)}</span>
-              ${val.string_preview ? `<span class="val-string">"${escapeHtml(val.string_preview)}"</span>` : ''}
-            </summary>
-            <div class="tree-node">
-              ${entries.map(([k, v]) => `<div><span class="val-key">${escapeHtml(k)}</span>: ${renderValueTree(v, depth + 1, false)}</div>`).join('') || '<span class="val-null">{}</span>'}
-            </div>
-          </details>
-        `;
-      }
-
-      return `<span>${escapeHtml(JSON.stringify(val))}</span>`;
-    }
-
-    return escapeHtml(String(val));
-  }
-
-  function renderQueries(queries, meta) {
-    if (!queries.length) {
-      els.queriesContent.innerHTML = `<div class="empty-placeholder"><div class="empty-heading">No SQL queries recorded</div><div class="empty-sub">Eloquent and DB queries will appear here with execution times.</div></div>`;
-      return;
-    }
-
-    const warn = (meta.duplicate_query_count || 0) > 0
-      ? `<div class="warn-strip">Potential N+1 detected: ${meta.duplicate_query_count} repeated queries (${meta.query_total_ms ?? 0} ms total)</div>`
-      : '';
-
-    els.queriesContent.innerHTML = warn + queries.map((q, i) => `
-      <div class="sql-item">
-        <div class="item-head">
-          <span class="val-meta">#${i + 1} · ${escapeHtml(q.connection || 'default')}${q.is_duplicate ? ` · repeated ×${q.occurrences}` : ''}</span>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span class="mono-meta" style="color:${q.time_ms > 50 ? 'var(--amber)' : 'var(--emerald)'};font-weight:600;">${q.time_ms} ms</span>
-            <button class="btn-ghost-sm btn-copy-sql" data-sql="${escapeHtml(q.interpolated_sql || q.sql)}" type="button">Copy SQL</button>
-          </div>
-        </div>
-        <pre class="sql-code">${escapeHtml(q.interpolated_sql || q.sql)}</pre>
-      </div>
-    `).join('');
-
-    els.queriesContent.querySelectorAll('.btn-copy-sql').forEach((b) => {
-      b.addEventListener('click', () => {
-        navigator.clipboard?.writeText(b.dataset.sql || '');
-        showToast('SQL copied to clipboard');
-      });
-    });
   }
 
   // ---------------------------------------------------------------------------

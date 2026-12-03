@@ -1274,6 +1274,61 @@ button, input, select {
   color: var(--fg);
 }
 
+/* Result controls and table */
+.out-label-row, .output-actions, .query-pills {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.output-actions, .query-pills {
+  display: flex;
+  align-items: center;
+}
+
+.query-pills {
+  margin-bottom: 6px;
+}
+
+.query-pills button {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+
+.query-pills button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.tree-match {
+  background: var(--amber);
+  color: #161616;
+  border-radius: 2px;
+}
+
+.out-table-wrap {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.out-table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 12px;
+  text-align: left;
+}
+
+.out-table th, .out-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: pre;
+}
+
+.out-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-island-header);
+}
+
 /* Tree Inspector */
 .tree-node {
   margin-left: 18px;

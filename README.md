@@ -18,10 +18,13 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   - Instant `Model::`, `Enum::`, `Facade::`, and `$model->` / fluent chain completions.
   - String-literal completions inside `where('...')` (table columns), `with('...')` (relations & nested dot relations), `DB::table('...')` (tables), `config('...')`, and `route('...')`.
   - Automatic `use` import insertion for project classes and enums.
-- **SQL Query Profiler & N+1 Detector**: Captures executed SQL queries with bound parameters interpolated, execution time in milliseconds, and duplicate query warnings.
+- **Execution controls**: Run a selection with its top-level `use` imports, or click **Stop** to cancel the active execution through `POST /api/cancel`.
+- **Result inspector**: Search keys and values in return and dump trees. Switch list-like Collections and arrays of records to Table view, including loaded Eloquent relations. Copy structured results as JSON or export tabular rows as CSV.
+- **Monaco hover and schema refresh**: Hover over models, enums, and PHP functions for details. Refresh the project schema from the workspace after changing your app.
+- **SQL Query Profiler & N+1 Detector**: Captures executed SQL queries with bound parameters interpolated, execution time in milliseconds, and duplicate query warnings. Filter by SQL text, **Duplicate**, or **Slow >50ms**.
 - **Safe Transaction Sandbox (`Rollback`)**: Wraps execution in `DB::beginTransaction()` and rolls back automatically at shutdown so you can test writes safely.
 - **Local-First Security**: `127.0.0.1` default Docker port binding, `X-Better-Tinker` + same-origin validation on mutating `/api/*` endpoints, and atomic JSON state persistence.
-- **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history.
+- **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history. Double-click a tab to rename it inline, middle-click to close it, or choose **Duplicate Active Tab** in the palette. Export and import snippets as JSON.
 
 ## Quick Start (Local CLI)
 
@@ -58,6 +61,7 @@ Copy the service block from `docker-compose.sidecar.yml` into your Laravel proje
 | Action | macOS | Windows / Linux |
 | :--- | :--- | :--- |
 | **Run Code** | `⌘ + Enter` | `Ctrl + Enter` |
+| **Run Selected Code** | `⌘ + ⇧ + Enter` | `Ctrl + ⇧ + Enter` |
 | **Trigger IntelliSense** | `⌘ + I` or `⌥ + Space` or `⌥ + Esc` | `Ctrl + Space` |
 | **Command Palette** | `⌘ + K` | `Ctrl + K` |
 | **Toggle Line Comment** | `⌘ + /` | `Ctrl + /` |
@@ -70,6 +74,10 @@ better-tinker/
 ├── bin/better-tinker          # CLI server launcher
 ├── config/config.php          # Studio configuration & env overrides
 ├── public/                    # Zero-build Islands Web UI & IntelliSense engine
+│   └── assets/
+│       ├── monaco-setup.js    # PHP language, themes, and hover providers
+│       └── output.js          # Result trees, tabular exports, and SQL filters
+├── .github/workflows/ci.yml   # Continuous integration checks
 ├── router.php                 # Built-in PHP server router & PSR-4 autoloader
 ├── src/
 │   ├── Engine/                # AST/Token transformer, Introspector, Local & Docker runners

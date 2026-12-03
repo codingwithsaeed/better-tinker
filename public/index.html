@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Better Tinker</title>
-  <link rel="stylesheet" href="/assets/style.css?v=8.0" />
+  <link rel="stylesheet" href="/assets/style.css?v=8.1" />
 </head>
 <body>
   <div id="app" class="studio-shell">
@@ -218,6 +218,9 @@
         </div>
 
         <div id="panel-result" class="insp-panel active">
+          <div id="outputFilterBar" class="filter-bar" hidden>
+            <input id="outputSearchInput" type="search" placeholder="Search output tree..." aria-label="Search output tree" />
+          </div>
           <div id="resultContent" class="panel-scroll">
             <div class="empty-placeholder">
               <div class="shortcut-hint">
@@ -236,6 +239,14 @@
         </div>
 
         <div id="panel-queries" class="insp-panel">
+          <div id="queriesFilterBar" class="filter-bar queries-filter-bar" hidden>
+            <div class="query-pills" role="group" aria-label="Query filters">
+              <button type="button" class="btn-ghost-sm" data-filter="all" data-label="All">All (0)</button>
+              <button type="button" class="btn-ghost-sm" data-filter="duplicate" data-label="Duplicate">Duplicate (0)</button>
+              <button type="button" class="btn-ghost-sm" data-filter="slow" data-label="Slow &gt;50ms">Slow &gt;50ms (0)</button>
+            </div>
+            <input id="querySearchInput" type="search" placeholder="Filter SQL queries..." aria-label="Filter SQL queries" />
+          </div>
           <div id="queriesContent" class="panel-scroll">
             <div class="empty-placeholder">
               <div class="empty-heading">No SQL queries recorded</div>
@@ -389,10 +400,11 @@
 
   <div id="toast" class="toast" style="display:none;"></div>
 
-  <script src="/assets/vendor/monaco/vs/loader.js?v=0.52.2"></script>
-  <script src="/assets/monaco-setup.js?v=8.0"></script>
-  <script src="/assets/snippets.js?v=8.0"></script>
-  <script src="/assets/autocomplete.js?v=8.0"></script>
-  <script src="/assets/app.js?v=8.0"></script>
+  <script src="/assets/vendor/monaco/vs/loader.js?v=8.1"></script>
+  <script src="/assets/monaco-setup.js?v=8.1"></script>
+  <script src="/assets/snippets.js?v=8.1"></script>
+  <script src="/assets/autocomplete.js?v=8.1"></script>
+  <script src="/assets/output.js?v=8.1"></script>
+  <script src="/assets/app.js?v=8.1"></script>
 </body>
 </html>
