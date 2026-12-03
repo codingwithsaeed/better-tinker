@@ -69,6 +69,8 @@
 
   let saveTimer = null;
   let autoRunTimer = null;
+  let activeRunId = null;
+  let activeAbortController = null;
   let pendingAutoRun = false;
 
   const $ = (id) => document.getElementById(id);
@@ -161,9 +163,10 @@
     toast: $('toast')
   };
 
-  async function api(path, method = 'GET', body = null) {
+  async function api(path, method = 'GET', body = null, signal = null) {
     const opts = {
       method,
+      signal,
       headers: {
         Accept: 'application/json',
         'X-Better-Tinker': '1'
@@ -412,226 +415,6 @@
     }
   }
 
-  function registerBetterPhpLanguage(monaco) {
-    monaco.languages.register({ id: 'bt-php', extensions: ['.php'], aliases: ['PHP', 'php'] });
-
-    monaco.languages.setLanguageConfiguration('bt-php', {
-      comments: {
-        lineComment: '//',
-        blockComment: ['/*', '*/']
-      },
-      brackets: [
-        ['{', '}'],
-        ['[', ']'],
-        ['(', ')']
-      ],
-      autoClosingPairs: [
-        { open: '{', close: '}' },
-        { open: '[', close: ']' },
-        { open: '(', close: ')' },
-        { open: '"', close: '"', notIn: ['string'] },
-        { open: "'", close: "'", notIn: ['string', 'comment'] }
-      ],
-      surroundingPairs: [
-        { open: '{', close: '}' },
-        { open: '[', close: ']' },
-        { open: '(', close: ')' },
-        { open: '"', close: '"' },
-        { open: "'", close: "'" }
-      ],
-      indentationRules: {
-        increaseIndentPattern: /^.*(\{|\[|\()\s*$/,
-        decreaseIndentPattern: /^\s*(\}|\]|\))/
-      }
-    });
-
-    monaco.languages.setMonarchTokensProvider('bt-php', {
-      defaultToken: '',
-      tokenPostfix: '.php',
-      keywords: [
-        'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class', 'clone',
-        'const', 'continue', 'declare', 'default', 'die', 'do', 'echo', 'else', 'elseif', 'empty',
-        'enddeclare', 'endfor', 'endforeach', 'endif', 'endswitch', 'endwhile', 'enum', 'eval',
-        'exit', 'extends', 'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto',
-        'if', 'implements', 'include', 'include_once', 'instanceof', 'insteadof', 'interface',
-        'isset', 'list', 'match', 'namespace', 'new', 'or', 'print', 'private', 'protected',
-        'public', 'readonly', 'require', 'require_once', 'return', 'static', 'switch', 'throw',
-        'trait', 'try', 'unset', 'use', 'var', 'while', 'xor', 'yield', 'from',
-        'true', 'false', 'null', 'self', 'parent', 'int', 'float', 'string', 'bool', 'void',
-        'mixed', 'never', 'object', 'iterable'
-      ],
-      tokenizer: {
-        root: [
-          [/<\?(?:php|=)?|\?>/, 'metatag.php'],
-          [/\/\/\s*\?.*$/, 'comment.magic'],
-          [/#\s*\?.*$/, 'comment.magic'],
-          [/\/\/.*$/, 'comment'],
-          [/#\[/, { token: 'annotation', next: '@attribute' }],
-          [/#.*$/, 'comment'],
-          [/\/\*\s*\?\s*\*\//, 'comment.magic'],
-          [/\/\*/, 'comment', '@blockComment'],
-
-          // Single-quoted strings (no interpolation in PHP)
-          [/'/, 'string', '@singleString'],
-
-          // Double-quoted strings (full PHP interpolation support!)
-          [/"/, 'string', '@doubleString'],
-
-          // Variables
-          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
-
-          // Numbers
-          [/\b0[xX][0-9a-fA-F_]+\b/, 'number.hex'],
-          [/\b0[bB][01_]+\b/, 'number.binary'],
-          [/\b\d[\d_]*(\.\d[\d_]*)?([eE][+-]?\d+)?\b/, 'number'],
-
-          // Static / namespace class references (`User::`, `App\Models\User`)
-          [/\\?[A-Z][a-zA-Z0-9_]*(?:\\[A-Z][a-zA-Z0-9_]*)*(?=\s*(?:::|\(|;|,|\)|\]|\|))/, 'type'],
-          [/[A-Z][a-zA-Z0-9_]*/, 'type'],
-
-          // Method calls (`->where(`) and function calls (`collect(`)
-          [/([a-zA-Z_][a-zA-Z0-9_]*)(\s*)(?=\()/, [
-            {
-              cases: {
-                '@keywords': 'keyword',
-                '@default': 'entity.name.function'
-              }
-            },
-            ''
-          ]],
-
-          // Keywords & identifiers
-          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, {
-            cases: {
-              '@keywords': 'keyword',
-              '@default': 'identifier'
-            }
-          }],
-
-          // Operators & punctuation
-          [/->|\?->|::|=>|\?\?|\.\.\.|===|!==|==|!=|<=|>=|<=>|&&|\|\|/, 'operator'],
-          [/[{}()\[\]]/, '@brackets'],
-          [/[;,.?:+\-*/%=&|^~<>!@]/, 'delimiter']
-        ],
-
-        blockComment: [
-          [/[^/*]+/, 'comment'],
-          [/\*\//, 'comment', '@pop'],
-          [/[/*]/, 'comment']
-        ],
-
-        attribute: [
-          [/\]/, 'annotation', '@pop'],
-          [/[^\]]+/, 'annotation']
-        ],
-
-        singleString: [
-          [/\\[\\']/, 'string.escape'],
-          [/'/, 'string', '@pop'],
-          [/[^'\\]+/, 'string'],
-          [/\\/, 'string']
-        ],
-
-        doubleString: [
-          [/\\[nrtvf\\$"0-7xXuU]/, 'string.escape'],
-          [/\{(?=\$)/, { token: 'delimiter.bracket', next: '@interpBrace' }],
-          [/\$\{/, { token: 'delimiter.bracket', next: '@interpBrace' }],
-          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
-          [/"/, 'string', '@pop'],
-          [/[^"\\${]+/, 'string'],
-          [/[\\${]/, 'string']
-        ],
-
-        interpBrace: [
-          [/\}/, 'delimiter.bracket', '@pop'],
-          [/\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'variable'],
-          [/->|\?->/, 'operator'],
-          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?=\s*\()/, 'entity.name.function'],
-          [/[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*/, 'identifier'],
-          [/\d+/, 'number'],
-          [/'[^']*'/, 'string'],
-          [/[\[\]()]/, '@brackets'],
-          [/\s+/, '']
-        ]
-      }
-    });
-
-    monaco.editor.defineTheme('bt-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: 'metatag.php', foreground: 'fb7185', fontStyle: 'bold' },
-        { token: 'keyword', foreground: 'c678dd', fontStyle: 'medium' },
-        { token: 'variable', foreground: '7dd3fc' },
-        { token: 'string', foreground: '86efac' },
-        { token: 'string.escape', foreground: 'fbbf24', fontStyle: 'bold' },
-        { token: 'number', foreground: 'fbbf24' },
-        { token: 'number.hex', foreground: 'fbbf24' },
-        { token: 'number.binary', foreground: 'fbbf24' },
-        { token: 'type', foreground: 'f9a8d4' },
-        { token: 'entity.name.function', foreground: '60a5fa' },
-        { token: 'comment', foreground: '687792', fontStyle: 'italic' },
-        { token: 'comment.magic', foreground: '10b981', fontStyle: 'bold' },
-        { token: 'annotation', foreground: 'fbbf24' },
-        { token: 'operator', foreground: 'cbd5e1' },
-        { token: 'delimiter.bracket', foreground: 'fbbf24', fontStyle: 'bold' }
-      ],
-      colors: {
-        'editor.background': '#161b26',
-        'editor.foreground': '#f1f5f9',
-        'editor.lineHighlightBackground': '#1e2636',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorLineNumber.foreground': '#596780',
-        'editorLineNumber.activeForeground': '#cbd5e1',
-        'editorGutter.background': '#131722',
-        'editorCursor.foreground': '#6366f1',
-        'editor.selectionBackground': '#6366f138',
-        'editor.inactiveSelectionBackground': '#6366f120',
-        'editorBracketMatch.background': '#6366f130',
-        'editorBracketMatch.border': '#6366f188',
-        'editorWidget.background': '#1c2230',
-        'editorWidget.border': '#344059',
-        'input.background': '#131722',
-        'input.border': '#344059'
-      }
-    });
-
-    monaco.editor.defineTheme('bt-light', {
-      base: 'vs',
-      inherit: true,
-      rules: [
-        { token: 'metatag.php', foreground: 'e11d48', fontStyle: 'bold' },
-        { token: 'keyword', foreground: '7e22ce', fontStyle: 'medium' },
-        { token: 'variable', foreground: '0369a1' },
-        { token: 'string', foreground: '15803d' },
-        { token: 'string.escape', foreground: 'b45309', fontStyle: 'bold' },
-        { token: 'number', foreground: 'b45309' },
-        { token: 'type', foreground: 'be185d' },
-        { token: 'entity.name.function', foreground: '1d4ed8' },
-        { token: 'comment', foreground: '64748b', fontStyle: 'italic' },
-        { token: 'comment.magic', foreground: '059669', fontStyle: 'bold' },
-        { token: 'annotation', foreground: 'd97706' },
-        { token: 'operator', foreground: '334155' },
-        { token: 'delimiter.bracket', foreground: 'b45309', fontStyle: 'bold' }
-      ],
-      colors: {
-        'editor.background': '#ffffff',
-        'editor.foreground': '#0f172a',
-        'editor.lineHighlightBackground': '#f1f5f9',
-        'editor.lineHighlightBorder': '#00000000',
-        'editorLineNumber.foreground': '#94a3b8',
-        'editorLineNumber.activeForeground': '#334155',
-        'editorGutter.background': '#f8fafc',
-        'editorCursor.foreground': '#4f46e5',
-        'editor.selectionBackground': '#4f46e524',
-        'editorBracketMatch.background': '#4f46e51c',
-        'editorBracketMatch.border': '#4f46e570',
-        'editorWidget.background': '#ffffff',
-        'editorWidget.border': '#cbd5e1'
-      }
-    });
-  }
-
   function initMonacoEditor() {
     return new Promise((resolve) => {
       if (typeof window.require !== 'function' || !els.monacoContainer || !els.editorStage) {
@@ -649,7 +432,10 @@
 
       window.require(['vs/editor/editor.main'], (monaco) => {
         monacoApi = monaco;
+        const { registerBetterPhpLanguage, registerThemes, registerHoverProvider } = window.BetterTinkerMonaco;
         registerBetterPhpLanguage(monaco);
+        registerThemes(monaco);
+        registerHoverProvider(monaco, () => state);
 
         const isDark = (state.preferences.theme || 'dark') === 'dark';
         const fs = Math.max(12, Math.min(22, Number(state.preferences.fontSize || 15)));
@@ -695,6 +481,8 @@
           executeCode(false);
         });
 
+        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, executeSelectedCode);
+
         // Open Command Palette: Cmd+K / Ctrl+K (override Monaco's chord prefix)
         monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
           closeAutocomplete();
@@ -723,7 +511,7 @@
               renderAutocompletePopup();
               return;
             }
-            if (e.keyCode === monaco.KeyCode.Enter || e.keyCode === monaco.KeyCode.Tab) {
+            if ((e.keyCode === monaco.KeyCode.Enter && !e.ctrlKey && !e.metaKey) || e.keyCode === monaco.KeyCode.Tab) {
               e.preventDefault();
               e.stopPropagation();
               acceptAutocomplete();
@@ -989,8 +777,10 @@
   function buildPaletteCommands() {
     const cmds = [
       { title: 'Run Code', sub: '⌘ + Enter', run: () => executeCode(false) },
+      { title: 'Run Selected Code', sub: '⌘ + ⇧ + Enter', run: executeSelectedCode },
       { title: 'Switch Execution Environment (Local / Docker)', sub: 'Environment', run: () => openEnvModal() },
       { title: 'New Scratchpad Tab', sub: 'Tabs', run: () => addTab() },
+      { title: 'Duplicate Active Tab', sub: 'Tabs', run: () => addTab(`${getActiveTab().title} (Copy)`, getEditorValue()) },
       {
         title: `Toggle Safe DB Rollback (${state.preferences.rollbackTransaction ? 'Currently ON' : 'Currently OFF'})`,
         sub: 'Safety',
@@ -1014,7 +804,7 @@
       { title: 'Insert Magic Comment (//?) on Current Line', sub: 'Editor', run: () => els.btnInsertMagic.click() },
       { title: 'Save Current Code as Snippet', sub: 'Snippets', run: () => els.btnSaveSnippet.click() },
       { title: 'Open Snippets & Execution History', sub: 'Library', run: () => els.btnLibraryToggle.click() },
-      { title: 'Refresh Project Models & IntelliSense', sub: 'Laravel', run: () => refreshIntrospection(true) },
+      { title: 'Refresh Project Models & IntelliSense', sub: 'Laravel', run: () => introspectTarget(true) },
       { title: 'Clear Output Panel', sub: 'Output', run: () => clearOutput() }
     ];
 
@@ -1277,18 +1067,50 @@
       const id = el.dataset.id;
       el.addEventListener('click', (e) => {
         if (e.target.dataset.close) return closeTab(e.target.dataset.close);
-        switchTab(id);
+        if (id !== state.activeTabId) switchTab(id);
+      });
+      el.addEventListener('mousedown', (e) => {
+        if (e.button === 1) e.preventDefault();
+      });
+      el.addEventListener('auxclick', (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          closeTab(id);
+        }
       });
       el.addEventListener('dblclick', () => {
         const tab = state.tabs.find((t) => t.id === id);
-        if (!tab) return;
-        const name = prompt('Rename tab:', tab.title);
-        if (name && name.trim()) {
-          tab.title = name.trim();
-          renderTabs();
+        const title = el.querySelector('.tab-title');
+        if (!tab || !title) return;
+        const input = document.createElement('input');
+        input.className = 'tab-rename-input';
+        input.setAttribute('aria-label', 'Tab name');
+        input.value = tab.title;
+        title.replaceWith(input);
+        function finish(commit) {
+          if (!input.isConnected) return;
+          if (commit && input.value.trim() && input.value.trim() !== tab.title) {
+            tab.title = input.value.trim();
+            scheduleSave();
+          }
+          input.removeEventListener('blur', commitRename);
+          title.textContent = tab.title;
+          el.title = tab.title + ' (Double-click to rename)';
+          input.replaceWith(title);
           updateBreadcrumb();
-          scheduleSave();
         }
+        const commitRename = () => finish(true);
+        input.addEventListener('blur', commitRename);
+        input.addEventListener('click', (e) => e.stopPropagation());
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter' || e.key === 'Escape') {
+            e.preventDefault();
+            finish(e.key === 'Enter');
+          }
+        });
+        input.focus();
+        input.select();
       });
     });
     updateBreadcrumb();
@@ -1300,12 +1122,15 @@
     state.activeTabId = id;
     const next = getActiveTab();
     if (next) {
-      setEditorValue(next.code || "<?php\n\n", true);
+      setEditorValue(next.code ?? "<?php\n\n", true);
       state.magicByLine = {};
       state.errorLine = null;
       state.activeCursorLine = 1;
       renderEditorOverlay();
-      renderTabs();
+      els.scratchTabs.querySelectorAll('.tab-item').forEach((item) => {
+        item.classList.toggle('active', item.dataset.id === id);
+      });
+      updateBreadcrumb();
       scheduleSave();
     }
   }
@@ -1317,7 +1142,7 @@
     state.tabs.push({
       id,
       title: title || `Scratch ${state.tabs.length + 1}`,
-      code: code || "<?php\n\n"
+      code: code ?? "<?php\n\n"
     });
     state.activeTabId = id;
     setEditorValue(getActiveTab().code, true);
@@ -1361,13 +1186,75 @@
   // ---------------------------------------------------------------------------
   // Execution & Output Cards
   // ---------------------------------------------------------------------------
-  async function executeCode(isAuto = false) {
+  function topLevelImports(code) {
+    // Ignore literals and comments when tracking scope and import boundaries.
+    const trivia = /<<<[ \t]*['"]?([A-Za-z_]\w*)['"]?[^\n]*\n[\s\S]*?^[ \t]*\1\b|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|\x60(?:\\[\s\S]|[^\x60\\])*\x60|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))|\/\/[^\n]*|#(?!\[)[^\n]*/gm;
+    const masked = code.replace(trivia, (value) => ' '.repeat(value.length));
+    const tokens = /\bnamespace\s*[\w\\]*\s*\{|\buse\b|[{}]/gi;
+    const imports = new Map();
+    let depth = 0;
+    let namespaceDepth = 0;
+    for (let match; (match = tokens.exec(masked));) {
+      const token = match[0].toLowerCase();
+      if (token.endsWith('{')) {
+        depth++;
+        if (token !== '{') namespaceDepth = depth;
+      } else if (token === '}') {
+        if (depth === namespaceDepth) namespaceDepth = 0;
+        depth--;
+      } else if (depth === namespaceDepth) {
+        const end = masked.indexOf(';', tokens.lastIndex);
+        if (end < 0) break;
+        const declaration = masked.slice(tokens.lastIndex, end).trim();
+        if (!/^[\\\w\x80-\uffff]/.test(declaration) || declaration.includes('(')) continue;
+        const key = declaration.replace(/\s*([\\{},])\s*/g, '$1').replace(/\s+/g, ' ');
+        imports.set(key, code.slice(match.index, end + 1));
+        tokens.lastIndex = end + 1;
+      }
+    }
+    return imports;
+  }
+
+  function executeSelectedCode() {
+    closeAutocomplete();
+    const code = getEditorValue();
+    const selected = monacoEditor
+      ? monacoEditor.getModel().getValueInRange(monacoEditor.getSelection())
+      : code.slice(els.codeInput.selectionStart, els.codeInput.selectionEnd);
+    if (!selected.trim()) return showToast('Select some PHP code first');
+
+    const existing = topLevelImports(selected);
+    const missing = [...topLevelImports(code)]
+      .filter(([key]) => !existing.has(key))
+      .map(([, statement]) => statement);
+    const tag = /^\s*<\?(?:php\b|=)/i.exec(selected);
+    let snippet = selected;
+    if (!tag || missing.length) {
+      const body = tag ? selected.slice(tag[0].length) : selected;
+      snippet = ['<?php', ...missing, body].join('\n');
+    }
+    const [start] = getSelectionOffsets();
+    const lineOffset = code.slice(0, start).split('\n').length - 1
+      + selected.split('\n').length - snippet.split('\n').length;
+    executeCode(false, snippet, lineOffset);
+  }
+
+  async function cancelActiveRun() {
+    pendingAutoRun = false;
+    clearTimeout(autoRunTimer);
+    const id = activeRunId;
+    if (id) api('/api/cancel', 'POST', { runId: id }).catch(() => {});
+    if (activeAbortController) activeAbortController.abort();
+  }
+
+  async function executeCode(isAuto = false, codeOverride = null, lineOffset = 0) {
     if (state.isRunning) {
       if (isAuto) pendingAutoRun = true;
+      else cancelActiveRun();
       return;
     }
     if (!isAuto) pendingAutoRun = false;
-    const code = getEditorValue();
+    const code = codeOverride ?? getEditorValue();
 
     // Prevent executing empty PHP scripts (`<?php` + comments/whitespace only)
     if (isEffectivelyEmptyPhp(code)) {
@@ -1389,13 +1276,18 @@
       return;
     }
 
+    activeRunId = 'bt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    activeAbortController = new AbortController();
     state.isRunning = true;
+    $('runBtnLabel').textContent = 'Stop';
+    els.btnRun.title = 'Stop execution';
     els.btnRun.classList.add('running');
     els.runIconPlay.style.display = 'none';
     els.runSpinner.style.display = 'inline-block';
 
     try {
       const res = await api('/api/execute', 'POST', {
+        runId: activeRunId,
         code,
         driver: state.preferences.driver,
         projectPath: state.preferences.projectPath,
@@ -1404,7 +1296,7 @@
         dockerWorkdir: state.preferences.dockerWorkdir,
         rollback: state.preferences.rollbackTransaction,
         recordHistory: !isAuto
-      });
+      }, activeAbortController.signal);
 
       if (res.is_empty) {
         state.magicByLine = {};
@@ -1413,11 +1305,19 @@
         return;
       }
 
+      // The runner reports lines in the submitted snippet, including prepended imports.
+      const editorLine = (line) => Math.max(1, Number(line) + lineOffset);
+      if (lineOffset) {
+        if (res.exception?.line) res.exception.line = editorLine(res.exception.line);
+        for (const dump of res.dumps || []) {
+          if (dump.line) dump.line = editorLine(dump.line);
+        }
+      }
       const executedLines = code.split('\n');
       state.lastResult = res;
       state.magicByLine = {};
       for (const m of (res.magic || [])) {
-        state.magicByLine[m.line] = {
+        state.magicByLine[editorLine(m.line)] = {
           ...m,
           sourceText: (executedLines[m.line - 1] || '').trim()
         };
@@ -1447,9 +1347,13 @@
         }
       }
     } catch (err) {
-      showToast(err && err.message ? err.message : 'Failed to reach local runner');
+      showToast(err?.name === 'AbortError' ? 'Execution cancelled' : err?.message || 'Failed to reach local runner');
     } finally {
+      activeRunId = null;
+      activeAbortController = null;
       state.isRunning = false;
+      $('runBtnLabel').textContent = 'Run';
+      els.btnRun.title = 'Run Code (Cmd + Enter)';
       els.btnRun.classList.remove('running');
       els.runIconPlay.style.display = 'inline';
       els.runSpinner.style.display = 'none';
@@ -1700,7 +1604,7 @@
       : name;
   }
 
-  async function refreshIntrospection(notify = false) {
+  async function introspectTarget(notify = false) {
     const isDocker = state.preferences.driver === 'docker';
     if ((isDocker && !state.preferences.dockerContainer) || (!isDocker && !state.preferences.projectPath)) {
       state.introspection = { is_laravel: false, models: [], enums: [], classes: [], facades: {}, tables: [], config_keys: [], routes: [], laravel_version: null };
@@ -1718,6 +1622,7 @@
         dockerContainer: state.preferences.dockerContainer,
         dockerWorkdir: state.preferences.dockerWorkdir
       });
+      if (info.error) throw new Error(info.error);
       state.introspection = info;
       const count = (info.models || []).length;
       els.badgeModels.style.display = count > 0 ? 'inline-block' : 'none';
@@ -1727,8 +1632,11 @@
       if (notify) {
         showToast(`Indexed ${count} models, ${(info.enums || []).length} enums & ${(info.classes || []).length} classes`);
       }
-    } catch (_) {
+      return true;
+    } catch (err) {
+      if (notify) showToast(err.message);
       updateEnvPill();
+      return false;
     }
   }
 
@@ -1870,7 +1778,7 @@
     state.preferences.projectPath = path;
     els.envModal.style.display = 'none';
     scheduleSave();
-    await refreshIntrospection(true);
+    await introspectTarget(true);
   }
 
   async function refreshContainersList() {
@@ -1888,6 +1796,47 @@
   // ---------------------------------------------------------------------------
   // Snippets & History Slide-over Drawer
   // ---------------------------------------------------------------------------
+  function exportSnippets() {
+    const data = { version: 1, exportedAt: new Date().toISOString(), snippets: state.savedSnippets };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'better-tinker-snippets.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function importSnippets(event) {
+    const input = event.currentTarget;
+    const file = input.files[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const entries = Array.isArray(parsed) ? parsed : parsed?.snippets;
+      if (!Array.isArray(entries)) throw new Error();
+      const key = ({ title, code }) => JSON.stringify([title, code]);
+      const known = new Set(state.savedSnippets.map(key));
+      let count = 0;
+      for (const entry of entries) {
+        if (typeof entry?.title !== 'string' || !entry.title.trim()
+          || typeof entry.code !== 'string' || !entry.code.trim() || known.has(key(entry))) continue;
+        known.add(key(entry));
+        const id = 'snip-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+        state.savedSnippets.push({ id, title: entry.title, code: entry.code });
+        count++;
+      }
+      scheduleSave();
+      els.librarySearchInput.value = '';
+      els.btnLibSnippets.click();
+      showToast('Imported ' + count + (count === 1 ? ' snippet' : ' snippets'));
+    } catch (_) {
+      showToast('Invalid snippets file');
+    } finally {
+      input.value = '';
+    }
+  }
+
   function renderLibraryDrawer() {
     const q = (els.librarySearchInput.value || '').trim().toLowerCase();
 
@@ -2023,7 +1972,11 @@
 
     // Global Cmd+K / Cmd+P for VS Code Command Palette
     window.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
+      if (e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'Enter') {
+        e.preventDefault();
+        executeSelectedCode();
+      } else if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
         e.preventDefault();
         if (els.paletteModal.style.display !== 'none') closePalette();
         else openPalette();
@@ -2082,6 +2035,7 @@
 
     els.codeInput.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        if (e.shiftKey) return; // Hand selection execution to the global shortcut.
         e.preventDefault();
         closeAutocomplete();
         executeCode(false);
@@ -2269,6 +2223,9 @@
       els.libraryDrawer.style.display = 'none';
       els.btnLibraryToggle.classList.remove('active');
     });
+    $('btnExportSnippets').addEventListener('click', exportSnippets);
+    $('btnImportSnippets').addEventListener('click', () => $('snippetImportInput').click());
+    $('snippetImportInput').addEventListener('change', importSnippets);
     els.btnLibSnippets.addEventListener('click', () => {
       state.librarySubTab = 'snippets';
       els.btnLibSnippets.classList.add('active');
@@ -2283,6 +2240,22 @@
     });
     els.librarySearchInput.addEventListener('input', renderLibraryDrawer);
 
+    $('btnRefreshIntrospection').addEventListener('click', async (e) => {
+      const button = e.currentTarget;
+      const prefs = state.preferences;
+      if (!(prefs.driver === 'docker' ? prefs.dockerContainer : prefs.projectPath)) {
+        showToast('Connect a project first');
+        return;
+      }
+      button.disabled = true;
+      try {
+        const refreshed = await introspectTarget(false);
+        showToast(refreshed ? 'Project schema refreshed' : 'Project schema refresh failed');
+      } finally {
+        button.disabled = false;
+      }
+    });
+
     // Environment Modal
     els.btnOpenEnvModal.addEventListener('click', openEnvModal);
     els.btnCloseEnvModal.addEventListener('click', () => (els.envModal.style.display = 'none'));
@@ -2296,7 +2269,7 @@
       state.preferences.projectPath = '';
       els.envModal.style.display = 'none';
       scheduleSave();
-      await refreshIntrospection();
+      await introspectTarget();
     });
     els.segModeLocal.addEventListener('click', async () => {
       setEnvModalMode('local');
@@ -2348,7 +2321,7 @@
       state.preferences.dockerWorkdir = els.dockerWorkdirInput.value.trim() || '/var/www/html';
       els.envModal.style.display = 'none';
       scheduleSave();
-      await refreshIntrospection(true);
+      await introspectTarget(true);
     });
 
     // Save Snippet
@@ -2488,7 +2461,7 @@
     const active = getActiveTab();
     setEditorValue(active ? active.code : "<?php\n\n", true);
     renderEditorOverlay();
-    await refreshIntrospection();
+    await introspectTarget();
   }
 
   init();

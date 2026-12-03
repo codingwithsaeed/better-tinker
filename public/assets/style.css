@@ -447,9 +447,15 @@ button, input, select {
   transform: scale(0.98);
 }
 
-.run-cta.running {
-  opacity: 0.72;
-  pointer-events: none;
+#btnRun.running {
+  background: var(--amber-soft);
+  color: var(--fg);
+  border-color: var(--amber);
+  box-shadow: none;
+}
+
+#btnRefreshIntrospection:disabled svg {
+  animation: spin 0.8s linear infinite;
 }
 
 .run-keys {
@@ -608,6 +614,15 @@ button, input, select {
   white-space: nowrap;
   flex-shrink: 0;
   transition: all 0.12s ease;
+}
+
+.tab-rename-input {
+  width: 14ch;
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-card);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-sm);
 }
 
 .tab-title {
@@ -1403,6 +1418,17 @@ details[open] > summary .tree-caret {
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-island-header);
+}
+
+.library-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library-actions #librarySearchInput {
+  order: -1;
+  min-width: 0;
 }
 
 .filter-bar input {

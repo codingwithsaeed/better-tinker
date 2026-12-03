@@ -223,6 +223,7 @@ foreach ($discoveredClasses as $entry) {
         $accessors = [];
         $relations = [];
         $relationTargets = [];
+        $relationTypes = [];
         $scopes = [];
         $customMethods = [];
 
@@ -310,10 +311,12 @@ foreach ($discoveredClasses as $entry) {
             // Eloquent Relations
             $isRel = false;
             if ($retType instanceof ReflectionNamedType && str_contains($retType->getName(), 'Relations\\')) {
+                $relationTypes[$mName] = substr(strrchr($retType->getName(), '\\'), 1);
                 $isRel = true;
             } elseif ($method->getNumberOfRequiredParameters() === 0) {
                 $doc = (string) $method->getDocComment();
-                if (str_contains($doc, 'Relations\\') || preg_match('/@return\s+(HasOne|HasMany|BelongsTo|BelongsToMany|MorphTo|MorphMany|MorphOne|HasManyThrough)/', $doc)) {
+                if (preg_match('/Relations\\\\(\w+)|@return\s+(HasOne|HasManyThrough|HasMany|BelongsToMany|BelongsTo|MorphTo|MorphMany|MorphOne)\b/', $doc, $type)) {
+                    $relationTypes[$mName] = $type[1] ?: $type[2];
                     $isRel = true;
                 }
             }
@@ -346,6 +349,7 @@ foreach ($discoveredClasses as $entry) {
             'accessors' => array_values(array_unique($accessors)),
             'relations' => array_values($relations),
             'relation_targets' => $relationTargets,
+            'relation_types' => $relationTypes,
             'scopes' => $scopes,
             'methods' => $customMethods,
         ];

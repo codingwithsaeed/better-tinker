@@ -103,14 +103,16 @@ foreach ($nodeCandidates as $candidate) {
     }
 }
 
+$jsFiles = glob($rootDir . '/public/assets/*.js');
 if ($nodeBin === null) {
-    $skipped += 2;
+    $skipped += count($jsFiles);
     echo "  [SKIP] node binary not found in PATH; skipped JS syntax checks\n";
 } else {
-    foreach (['public/assets/app.js', 'public/assets/autocomplete.js'] as $relJs) {
+    foreach ($jsFiles as $jsFile) {
+        $relJs = substr($jsFile, strlen($rootDir) + 1);
         $out = [];
         $code = 0;
-        exec(escapeshellarg($nodeBin) . ' -c ' . escapeshellarg($rootDir . '/' . $relJs) . ' 2>&1', $out, $code);
+        exec(escapeshellarg($nodeBin) . ' -c ' . escapeshellarg($jsFile) . ' 2>&1', $out, $code);
         btAssert($code === 0, "node -c {$relJs}");
     }
 }

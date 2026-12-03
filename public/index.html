@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Better Tinker</title>
-  <link rel="stylesheet" href="/assets/style.css?v=7.1" />
+  <link rel="stylesheet" href="/assets/style.css?v=8.0" />
 </head>
 <body>
   <div id="app" class="studio-shell">
@@ -23,6 +23,11 @@
           <span id="envLabel" class="env-name">PHP Playground</span>
           <svg class="chevron-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+        <button id="btnRefreshIntrospection" class="icon-btn small" type="button" title="Refresh project models, tables &amp; routes" aria-label="Refresh project models, tables &amp; routes">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 7v5h-5M4 17v-5h5M5.5 8a7.5 7.5 0 0 1 13-1L20 10M4 14l1.5 3a7.5 7.5 0 0 0 13-1"/>
           </svg>
         </button>
       </div>
@@ -100,7 +105,7 @@
             <polygon points="6 3 20 12 6 21 6 3"></polygon>
           </svg>
           <span id="runSpinner" class="spinner" style="display:none;"></span>
-          <span>Run</span>
+          <span id="runBtnLabel">Run</span>
           <span class="run-keys" aria-hidden="true">
             <kbd class="run-key">
               <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -267,7 +272,10 @@
           </svg>
         </button>
       </div>
-      <div class="filter-bar">
+      <div class="filter-bar library-actions">
+        <button id="btnExportSnippets" class="btn-ghost-sm" type="button">Export</button>
+        <button id="btnImportSnippets" class="btn-ghost-sm" type="button">Import</button>
+        <input id="snippetImportInput" type="file" accept=".json,application/json" style="display:none;" />
         <input id="librarySearchInput" type="text" placeholder="Search snippets or history..." />
       </div>
       <div id="libraryContent" class="drawer-scroll"></div>
@@ -382,8 +390,9 @@
   <div id="toast" class="toast" style="display:none;"></div>
 
   <script src="/assets/vendor/monaco/vs/loader.js?v=0.52.2"></script>
-  <script src="/assets/snippets.js?v=7.1"></script>
-  <script src="/assets/autocomplete.js?v=7.1"></script>
-  <script src="/assets/app.js?v=7.2"></script>
+  <script src="/assets/monaco-setup.js?v=8.0"></script>
+  <script src="/assets/snippets.js?v=8.0"></script>
+  <script src="/assets/autocomplete.js?v=8.0"></script>
+  <script src="/assets/app.js?v=8.0"></script>
 </body>
 </html>
