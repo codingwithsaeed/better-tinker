@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Zero-dependency Better Tinker test suite.
+ * Run with: php tests/run.php
+ */
+
+$rootDir = dirname(__DIR__);
+
+spl_autoload_register(static function (string $class) use ($rootDir): void {
+    $prefix = 'BetterTinker\\';
+    if (!str_starts_with($class, $prefix)) {
+        return;
+    }
+    $relative = substr($class, strlen($prefix));
+    $file = $rootDir . '/src/' . str_replace('\\', '/', $relative) . '.php';
+    if (is_file($file)) {
+        require_once $file;
+    }
+});
+
+use BetterTinker\Engine\CodeTransformer;
+use BetterTinker\Engine\LocalRunner;
+use BetterTinker\Engine\PayloadGenerator;
+use BetterTinker\Http\ApiController;
+use BetterTinker\Support\Storage;
+
+$passed = 0;
+$failed = 0;
+$skipped = 0;
+
+function btAssert(bool $condition, string $label): void
+{
+    global $passed, $failed;
+    if ($condition) {
+        $passed++;
+        echo "  [PASS] {$label}\n";
+    } else {
+        $failed++;
+        echo "  [FAIL] {$label}\n";
+    }
+}
+
+function btRemoveDir(string $dir): void
+{
+    if (!is_dir($dir)) {
+        return;
+    }
+    $items = scandir($dir);
+    if ($items === false) {
+        return;
+    }
+    foreach ($items as $item) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $path = $dir . DIRECTORY_SEPARATOR . $item;
+        if (is_dir($path)) {
+            btRemoveDir($path);
+        } else {
+            @unlink($path);
+        }
+    }
+    @rmdir($dir);
+}
+
+echo "1. PHP Syntax Checks\n";
+$phpFiles = [$rootDir . '/router.php', $rootDir . '/bin/better-tinker'];
+$it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($rootDir . '/src', FilesystemIterator::SKIP_DOTS));
+foreach ($it as $fileInfo) {
+    if ($fileInfo->isFile() && $fileInfo->getExtension() === 'php') {
+        $phpFiles[] = $fileInfo->getPathname();
+    }
+}
+sort($phpFiles);
+foreach ($phpFiles as $file) {
+    $cmd = escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($file) . ' 2>&1';
+    $out = [];
+    $code = 0;
+    exec($cmd, $out, $code);
+    $rel = ltrim(str_replace($rootDir, '', $file), '/');
+    btAssert($code === 0, "php -l {$rel}");
+}
+
+echo "\n2. JS Syntax Checks\n";
+$nodeCandidates = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node', '/Users/saeed/.nvm/versions/node/v24.18.1/bin/node'];
+$nodeBin = null;
+foreach ($nodeCandidates as $candidate) {
+    if ($candidate === 'node') {
+        $probe = [];
+        $probeCode = 1;
+        @exec('command -v node 2>/dev/null', $probe, $probeCode);
+        if ($probeCode === 0 && !empty($probe[0]) && is_executable($probe[0])) {
+            $nodeBin = trim($probe[0]);
+            break;
+        }
+    } elseif (is_executable($candidate)) {
+        $nodeBin = $candidate;
+        break;
+    }
+}
+
+if ($nodeBin === null) {
+    $skipped += 2;
+    echo "  [SKIP] node binary not found in PATH; skipped JS syntax checks\n";
+} else {
+    foreach (['public/assets/app.js', 'public/assets/autocomplete.js'] as $relJs) {
+        $out = [];
+        $code = 0;
+        exec(escapeshellarg($nodeBin) . ' -c ' . escapeshellarg($rootDir . '/' . $relJs) . ' 2>&1', $out, $code);
+        btAssert($code === 0, "node -c {$relJs}");
+    }
+}
+
+echo "\n3. CodeTransformer Tests\n";
+$transformer = new CodeTransformer();
+
+$emptyRes = $transformer->transform("   \n\t  ");
+btAssert($emptyRes['isEmpty'] === true, 'Empty input returns isEmpty=true');
+
+$leadingWs = $transformer->transform("\n\n<?php\n\$a = 1;\n\$a + 2");
+btAssert(
+    $leadingWs['isEmpty'] === false
+    && $leadingWs['hasReturn'] === true
+    && str_contains($leadingWs['body'], 'return')
+    && str_contains($leadingWs['body'], '$a + 2'),
+    'Leading blank lines before <?php transform and auto-return last expression'
+);
+
+$shortEcho = $transformer->transform('<?= 1 + 2');
+btAssert(
+    $shortEcho['isEmpty'] === false && $shortEcho['hasReturn'] === true && str_contains($shortEcho['body'], 'return'),
+    'Short echo tag <?= transforms cleanly with auto-return'
+);
+
+$matchRes = $transformer->transform("<?php\n\$x = 2;\nmatch (\$x) {\n    1 => 'a',\n    default => 'b',\n}");
+btAssert(
+    $matchRes['hasReturn'] === true && str_contains($matchRes['body'], 'return match'),
+    'Trailing match expression without semicolon auto-returns'
+);
+
+$magicRes = $transformer->transform("<?php\n\$x = 5 + 2; //?");
+btAssert(!empty($magicRes['magicLines']), 'Magic comment //? records magic line numbers');
+
+echo "\n4. Storage Atomic Persistence Tests\n";
+$tmpStorage = sys_get_temp_dir() . '/bt_test_storage_' . bin2hex(random_bytes(4));
+try {
+    $storage = new Storage($tmpStorage);
+    $storage->save([
+        'preferences' => ['theme' => 'light', 'fontSize' => 15],
+        'savedSnippets' => [['id' => 's1', 'title' => 'Test', 'code' => '<?php 1 + 1;']],
+    ]);
+    $reloaded = (new Storage($tmpStorage))->load();
+    btAssert(($reloaded['preferences']['theme'] ?? null) === 'light', 'Storage persists preferences atomically');
+    btAssert(($reloaded['savedSnippets'][0]['title'] ?? null) === 'Test', 'Storage persists savedSnippets atomically');
+} finally {
+    btRemoveDir($tmpStorage);
+}
+
+echo "\n5. LocalRunner & Payload Execution Tests\n";
+$runner = new LocalRunner(10);
+$pg = new PayloadGenerator();
+
+$transformedOk = $transformer->transform("<?php\necho \"ok-42\";\n6 * 7;");
+$payloadOk = $pg->generate($transformedOk);
+$execOk = $runner->run($payloadOk, null, PHP_BINARY);
+btAssert(($execOk['ok'] ?? false) === true, 'LocalRunner executes valid generated payload successfully');
+btAssert(str_contains((string) ($execOk['stdout'] ?? ''), 'ok-42'), 'LocalRunner captures stdout (ok-42)');
+btAssert(($execOk['has_result'] ?? false) === true && ($execOk['result'] ?? null) === 42, 'LocalRunner captures return value (42)');
+
+$execExit7 = $runner->run('<?php exit(7);', null, PHP_BINARY);
+btAssert(
+    ($execExit7['ok'] ?? true) === false
+    && str_contains((string) ($execExit7['exception']['message'] ?? ''), 'exited with code 7'),
+    'LocalRunner captures child exit code 7 before proc_close()'
+);
+
+echo "\n6. ApiController Origin & Header Guard Tests\n";
+$tmpApiStorage = sys_get_temp_dir() . '/bt_test_api_' . bin2hex(random_bytes(4));
+$savedServer = $_SERVER;
+try {
+    $controller = new ApiController([
+        'storage_dir' => $tmpApiStorage,
+        'max_history_items' => 10,
+        'default_timeout_seconds' => 10,
+    ]);
+    $refMethod = new ReflectionMethod(ApiController::class, 'isAuthorizedRequest');
+    $refMethod->setAccessible(true);
+
+    unset($_SERVER['HTTP_X_BETTER_TINKER'], $_SERVER['HTTP_ORIGIN'], $_SERVER['HTTP_HOST']);
+    btAssert($refMethod->invoke($controller) === false, 'Rejects request missing X-Better-Tinker header');
+
+    $_SERVER['HTTP_X_BETTER_TINKER'] = '1';
+    unset($_SERVER['HTTP_ORIGIN'], $_SERVER['HTTP_HOST']);
+    btAssert($refMethod->invoke($controller) === true, 'Allows request with X-Better-Tinker: 1 and no Origin');
+
+    $_SERVER['HTTP_X_BETTER_TINKER'] = '1';
+    $_SERVER['HTTP_ORIGIN'] = 'http://127.0.0.1:4040';
+    $_SERVER['HTTP_HOST'] = '127.0.0.1:4040';
+    btAssert($refMethod->invoke($controller) === true, 'Allows same-origin request matching Host');
+
+    $_SERVER['HTTP_X_BETTER_TINKER'] = '1';
+    $_SERVER['HTTP_ORIGIN'] = 'https://evil.example';
+    $_SERVER['HTTP_HOST'] = '127.0.0.1:4040';
+    btAssert($refMethod->invoke($controller) === false, 'Rejects cross-origin request mismatched against Host');
+} finally {
+    $_SERVER = $savedServer;
+    btRemoveDir($tmpApiStorage);
+}
+
+echo "\n7. Router Security & MIME Checks\n";
+$routerSrc = (string) file_get_contents($rootDir . '/router.php');
+btAssert(
+    str_contains($routerSrc, 'rtrim($publicDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR'),
+    'router.php uses directory-boundary-safe prefix check'
+);
+btAssert(
+    str_contains($routerSrc, "'ttf' => 'font/ttf'")
+    && str_contains($routerSrc, "'woff' => 'font/woff'")
+    && str_contains($routerSrc, "'woff2' => 'font/woff2'"),
+    'router.php serves Monaco font MIME types (ttf, woff, woff2)'
+);
+
+echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";
+exit($failed === 0 ? 0 : 1);

@@ -12,6 +12,7 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   - **Docker Driver**: Executes seamlessly inside running containers via `docker exec -i`.
   - **Dockerized Sidecar Ready**: Ships with `Dockerfile`, `docker-compose.yml`, and `docker-compose.sidecar.yml` to run alongside any Dockerized Laravel stack.
 - **Inline Magic Comments (`//?`)**: Append `//?` to any line to inspect intermediate values and loop hit counts directly inline next to your code.
+- **100% Offline Monaco Editor**: Vendored Monaco Editor (`v0.52.2`) with custom PHP Monarch grammar (including double-quoted string interpolation highlighting), Dark/Light Islands themes, and zero runtime CDN dependency.
 - **Context-Aware PHP & Laravel IntelliSense**:
   - Live `$variable` type inference (`Model`, `Builder`, `Collection`, `Carbon`, `Enum`, custom `App\*` services).
   - Instant `Model::`, `Enum::`, `Facade::`, and `$model->` / fluent chain completions.
@@ -19,6 +20,7 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   - Automatic `use` import insertion for project classes and enums.
 - **SQL Query Profiler & N+1 Detector**: Captures executed SQL queries with bound parameters interpolated, execution time in milliseconds, and duplicate query warnings.
 - **Safe Transaction Sandbox (`Rollback`)**: Wraps execution in `DB::beginTransaction()` and rolls back automatically at shutdown so you can test writes safely.
+- **Local-First Security**: `127.0.0.1` default Docker port binding, `X-Better-Tinker` + same-origin validation on mutating `/api/*` endpoints, and atomic JSON state persistence.
 - **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history.
 
 ## Quick Start (Local CLI)
@@ -73,9 +75,18 @@ better-tinker/
 │   ├── Engine/                # AST/Token transformer, Introspector, Local & Docker runners
 │   ├── Http/                  # JSON API controller
 │   └── Support/               # Binary discovery & local state storage
+├── tests/run.php              # Zero-dependency PHP & syntax test suite
 ├── Dockerfile                 # Container image definition
 ├── docker-compose.yml         # Standalone Docker setup
 └── docker-compose.sidecar.yml # Sidecar template for Laravel projects
+```
+
+## Testing
+
+Run the built-in zero-dependency test suite:
+
+```bash
+php tests/run.php
 ```
 
 ## License
