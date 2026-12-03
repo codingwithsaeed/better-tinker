@@ -88,7 +88,7 @@ final class DockerRunner
      *
      * @return array<string, mixed>
      */
-    public function run(string $phpPayload, string $container, ?string $workdir = null, ?string $phpBinInContainer = null, ?int $timeout = null): array
+    public function run(string $phpPayload, string $container, ?string $workdir = null, ?string $phpBinInContainer = null, ?int $timeout = null, ?string $runId = null): array
     {
         $container = trim($container);
         if ($container === '') {
@@ -123,7 +123,7 @@ final class DockerRunner
         $cmd[] = '-d';
         $cmd[] = 'memory_limit=512M';
 
-        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout);
+        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $runId);
     }
 
     private function inspectWorkdir(string $dockerBin, string $containerId): string

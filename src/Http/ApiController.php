@@ -58,6 +58,7 @@ final class ApiController
                 $method === 'POST' && $uriPath === '/api/fs/browse' => $this->browseFilesystem($body),
                 $method === 'POST' && $uriPath === '/api/introspect' => $this->introspect($body),
                 $method === 'POST' && $uriPath === '/api/execute' => $this->execute($body),
+                $method === 'POST' && $uriPath === '/api/cancel' => $this->cancelRun($body),
                 $method === 'POST' && $uriPath === '/api/state' => $this->saveState($body),
                 default => $this->notFound($uriPath),
             };
@@ -369,6 +370,8 @@ final class ApiController
      */
     private function execute(array $body): array
     {
+        $runId = is_scalar($body['runId'] ?? null) ? trim((string) $body['runId']) : null;
+        $runId = $runId === '' ? null : $runId;
         $code = (string) ($body['code'] ?? '');
         $driver = (string) ($body['driver'] ?? 'local');
         $projectPath = trim((string) ($body['projectPath'] ?? ''));
@@ -417,10 +420,10 @@ final class ApiController
         ]);
 
         if ($driver === 'docker') {
-            $output = $this->dockerRunner->run($payload, $dockerContainer, $dockerWorkdir, null, $timeout);
+            $output = $this->dockerRunner->run($payload, $dockerContainer, $dockerWorkdir, null, $timeout, $runId);
             $targetLabel = 'Docker: ' . ($dockerContainer ?: 'unknown');
         } else {
-            $output = $this->localRunner->run($payload, $projectPath !== '' ? $projectPath : null, $phpBinary !== '' ? $phpBinary : null, $timeout);
+            $output = $this->localRunner->run($payload, $projectPath !== '' ? $projectPath : null, $phpBinary !== '' ? $phpBinary : null, $timeout, $runId);
             $targetLabel = $projectPath !== '' ? basename($projectPath) : 'PHP Playground';
         }
 
@@ -438,6 +441,21 @@ final class ApiController
         }
 
         return $output;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function cancelRun(array $body): array
+    {
+        $runId = is_scalar($body['runId'] ?? null) ? trim((string) $body['runId']) : '';
+        if (preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $runId) !== 1) {
+            http_response_code(422);
+            return ['ok' => false, 'error' => 'Invalid runId.'];
+        }
+
+        return ['ok' => true, 'cancelled' => LocalRunner::cancel($runId)];
     }
 
     /**

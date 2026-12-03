@@ -20,7 +20,7 @@ final class LocalRunner
      *
      * @return array<string, mixed>
      */
-    public function run(string $phpPayload, ?string $projectPath = null, ?string $phpBinary = null, ?int $timeout = null): array
+    public function run(string $phpPayload, ?string $projectPath = null, ?string $phpBinary = null, ?int $timeout = null, ?string $runId = null): array
     {
         $bin = $this->resolvePhpBinary($phpBinary);
         if ($bin === null) {
@@ -49,7 +49,7 @@ final class LocalRunner
 
         $cmd = [$bin, '-d', 'memory_limit=512M'];
 
-        return self::runProcess($cmd, $phpPayload, $cwd, $timeout ?? $this->defaultTimeout);
+        return self::runProcess($cmd, $phpPayload, $cwd, $timeout ?? $this->defaultTimeout, $runId);
     }
 
     /**
@@ -58,7 +58,7 @@ final class LocalRunner
      * @param array<int, string> $cmd
      * @return array<string, mixed>
      */
-    public static function runProcess(array $cmd, string $stdinPayload, string $cwd, int $timeoutSeconds): array
+    public static function runProcess(array $cmd, string $stdinPayload, string $cwd, int $timeoutSeconds, ?string $runId = null): array
     {
         $descriptors = [
             0 => ['pipe', 'r'],
@@ -74,6 +74,24 @@ final class LocalRunner
             return PayloadGenerator::parseOutput('', 'Unable to spawn child PHP process (proc_open failed).', 1);
         }
 
+        $validRunId = self::normalizeRunId($runId);
+        $pidFile = null;
+        $cancelFile = null;
+        $cancelled = false;
+        $capturedExitCode = -1;
+        if ($validRunId !== null) {
+            $pidFile = self::pidFile($validRunId);
+            $cancelFile = self::cancelFile($validRunId);
+            @unlink($cancelFile);
+            $initStatus = proc_get_status($process);
+            if (!empty($initStatus['pid'])) {
+                file_put_contents($pidFile, (string) $initStatus['pid'], LOCK_EX);
+            }
+            if (!$initStatus['running']) {
+                $capturedExitCode = (int) $initStatus['exitcode'];
+            }
+        }
+
         fwrite($pipes[0], $stdinPayload);
         fclose($pipes[0]);
 
@@ -85,13 +103,20 @@ final class LocalRunner
         $timedOut = false;
         $outputLimitExceeded = false;
         $maxOutputBytes = 16 * 1024 * 1024; // 16 MB safety ceiling
-        $capturedExitCode = -1;
         $deadline = microtime(true) + max(1, $timeoutSeconds);
 
         while (true) {
             $status = proc_get_status($process);
             if (!$status['running'] && $capturedExitCode === -1) {
                 $capturedExitCode = (int) $status['exitcode'];
+            }
+
+            if ($cancelFile !== null && is_file($cancelFile)) {
+                $cancelled = true;
+                if ($status['running']) {
+                    @proc_terminate($process, 9);
+                }
+                break;
             }
 
             $read = [];
@@ -154,6 +179,18 @@ final class LocalRunner
         $closeCode = proc_close($process);
         $exitCode = $capturedExitCode !== -1 ? $capturedExitCode : $closeCode;
 
+        if ($pidFile !== null && $cancelFile !== null) {
+            @unlink($pidFile);
+            $cancelled = $cancelled || is_file($cancelFile);
+            @unlink($cancelFile);
+        }
+
+        if ($cancelled) {
+            $result = PayloadGenerator::parseOutput('', 'Execution cancelled by user.', $exitCode !== 0 ? $exitCode : 1);
+            $result['exception']['class'] = 'ExecutionCancelledException';
+            return $result;
+        }
+
         if ($outputLimitExceeded) {
             return PayloadGenerator::parseOutput(
                 '',
@@ -176,6 +213,49 @@ final class LocalRunner
         }
 
         return PayloadGenerator::parseOutput($stdout, $stderr, $exitCode, $timedOut);
+    }
+
+    public static function cancel(string $runId): bool
+    {
+        $validRunId = self::normalizeRunId($runId);
+        if ($validRunId === null) {
+            return false;
+        }
+
+        $pidFile = self::pidFile($validRunId);
+        $cancelFile = self::cancelFile($validRunId);
+        @file_put_contents($cancelFile, (string) time());
+        $pid = filter_var(@file_get_contents($pidFile), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($pid === false) {
+            @unlink($cancelFile);
+            return false;
+        }
+
+        if (function_exists('posix_kill')) {
+            @posix_kill($pid, 15);
+        } else {
+            @exec('kill -TERM ' . $pid . ' 2>/dev/null');
+        }
+        return true;
+    }
+
+    private static function normalizeRunId(?string $runId): ?string
+    {
+        if ($runId === null) {
+            return null;
+        }
+        $trimmed = trim($runId);
+        return preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $trimmed) === 1 ? $trimmed : null;
+    }
+
+    private static function pidFile(string $validRunId): string
+    {
+        return sys_get_temp_dir() . '/better-tinker-run-' . $validRunId . '.pid';
+    }
+
+    private static function cancelFile(string $validRunId): string
+    {
+        return sys_get_temp_dir() . '/better-tinker-cancel-' . $validRunId;
     }
 
     private function resolvePhpBinary(?string $requested): ?string

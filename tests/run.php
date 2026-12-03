@@ -268,5 +268,41 @@ btAssert(
     'router.php serves Monaco font MIME types (ttf, woff, woff2)'
 );
 
+echo "\n9. LocalRunner Cancellation Tests\n";
+btAssert(LocalRunner::cancel('../bad') === false, 'Rejects invalid cancellation ID');
+btAssert(LocalRunner::cancel('nonexistent_run_123') === false, 'Cancelling an unknown run returns false');
+
+$runId = 'test_' . bin2hex(random_bytes(8));
+$pidFile = sys_get_temp_dir() . '/better-tinker-run-' . $runId . '.pid';
+$cancelFile = sys_get_temp_dir() . '/better-tinker-cancel-' . $runId;
+$workerCode = <<<'PHP'
+require 'src/Engine/LocalRunner.php';
+require 'src/Engine/PayloadGenerator.php';
+require 'src/Support/EnvFinder.php';
+
+$runner = new BetterTinker\Engine\LocalRunner();
+echo json_encode($runner->run('<?php sleep(10);', null, PHP_BINARY, 15, $argv[1]));
+PHP;
+
+$worker = proc_open([PHP_BINARY, '-r', $workerCode, $runId], [1 => ['pipe', 'w']], $pipes, $rootDir);
+btAssert(is_resource($worker), 'Starts cancellation test worker');
+if (is_resource($worker)) {
+    for ($i = 0; $i < 80; $i++) {
+        if (is_file($pidFile) && (int) file_get_contents($pidFile) > 0) {
+            break;
+        }
+        usleep(25000);
+    }
+    btAssert(LocalRunner::cancel($runId), 'Cancels a running PHP process');
+    $result = json_decode((string) stream_get_contents($pipes[1]), true);
+    fclose($pipes[1]);
+    btAssert(proc_close($worker) === 0, 'Cancellation test worker exits cleanly');
+    btAssert(($result['ok'] ?? null) === false, 'Cancelled execution reports failure');
+    btAssert(($result['exception']['class'] ?? null) === 'ExecutionCancelledException', 'Reports cancellation exception class');
+    btAssert(($result['exception']['message'] ?? null) === 'Execution cancelled by user.', 'Reports cancellation message');
+    clearstatcache();
+    btAssert(!file_exists($pidFile) && !file_exists($cancelFile), 'Runner removes PID file and cancellation marker');
+}
+
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";
 exit($failed === 0 ? 0 : 1);
