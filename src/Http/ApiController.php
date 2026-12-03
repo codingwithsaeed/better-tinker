@@ -41,6 +41,15 @@ final class ApiController
         header('Cache-Control: no-store, no-cache, must-revalidate');
 
         try {
+            if ($method !== 'GET' && !$this->isAuthorizedRequest()) {
+                http_response_code(403);
+                echo json_encode([
+                    'ok' => false,
+                    'error' => 'Forbidden: cross-origin or missing X-Better-Tinker header.',
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                return;
+            }
+
             $body = $this->readJsonBody();
 
             $response = match (true) {
@@ -100,12 +109,104 @@ final class ApiController
                 'running_in_docker' => is_file('/.dockerenv'),
             ],
             'php_binaries' => $phpBinaries,
+            'php_symbols' => $this->getPhpBuiltinSymbols(),
             'docker' => [
                 'available' => $dockerAvailable,
                 'containers' => $containers,
             ],
             'state' => $state,
         ];
+    }
+
+    /**
+     * Reflect built-in PHP functions, classes, and core constants for IntelliSense.
+     * Cached per PHP version in storage/.
+     *
+     * @return array{functions: array<int, array<string, mixed>>, classes: array<int, string>, constants: array<int, string>}
+     */
+    private function getPhpBuiltinSymbols(): array
+    {
+        $cacheFile = rtrim((string) $this->config['storage_dir'], '/') . '/php_symbols_' . PHP_VERSION . '.json';
+        if (is_file($cacheFile)) {
+            $cached = json_decode((string) @file_get_contents($cacheFile), true);
+            if (is_array($cached) && !empty($cached['functions'])) {
+                return $cached;
+            }
+        }
+
+        $functions = [];
+        $defined = get_defined_functions()['internal'] ?? [];
+        sort($defined);
+
+        foreach ($defined as $fnName) {
+            if (str_starts_with($fnName, '__')) {
+                continue;
+            }
+            try {
+                $ref = new \ReflectionFunction($fnName);
+                if ($ref->isDeprecated()) {
+                    continue;
+                }
+                $params = [];
+                foreach ($ref->getParameters() as $p) {
+                    $part = '';
+                    if ($p->hasType()) {
+                        $part .= (string) $p->getType() . ' ';
+                    }
+                    $part .= ($p->isVariadic() ? '...$' : '$') . $p->getName();
+                    if ($p->isOptional() && $p->isDefaultValueAvailable()) {
+                        $part .= ' = ...';
+                    }
+                    $params[] = $part;
+                }
+                $ret = $ref->hasReturnType() ? (': ' . (string) $ref->getReturnType()) : '';
+                $functions[] = [
+                    'name' => $fnName,
+                    'sig' => '(' . implode(', ', $params) . ')' . $ret,
+                    'hasParams' => count($params) > 0,
+                ];
+            } catch (\Throwable $e) {
+                $functions[] = [
+                    'name' => $fnName,
+                    'sig' => '()',
+                    'hasParams' => true,
+                ];
+            }
+        }
+
+        $classes = [];
+        foreach (get_declared_classes() as $cls) {
+            if (str_contains($cls, '\\') || str_starts_with($cls, 'BetterTinker')) {
+                continue;
+            }
+            try {
+                $rc = new \ReflectionClass($cls);
+                if ($rc->isInternal()) {
+                    $classes[] = $cls;
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        sort($classes);
+
+        $constants = [];
+        $allConsts = get_defined_constants(false);
+        foreach ($allConsts as $cName => $_val) {
+            if (preg_match('/^(PHP_|JSON_|PREG_|SORT_|CASE_|DATE_|STR_|ARRAY_|FILTER_|PASSWORD_|HASH_)/', $cName)) {
+                $constants[] = $cName;
+            }
+        }
+        sort($constants);
+
+        $payload = [
+            'functions' => $functions,
+            'classes' => $classes,
+            'constants' => array_slice($constants, 0, 250),
+        ];
+
+        @file_put_contents($cacheFile, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        return $payload;
     }
 
     /**
@@ -352,6 +453,30 @@ final class ApiController
             'ok' => false,
             'error' => 'Route not found: ' . $uri,
         ];
+    }
+
+    /**
+     * Block cross-site POST requests (CSRF to localhost) by requiring our custom
+     * header and verifying same-origin when an Origin header is supplied.
+     */
+    private function isAuthorizedRequest(): bool
+    {
+        if (($_SERVER['HTTP_X_BETTER_TINKER'] ?? '') !== '1') {
+            return false;
+        }
+
+        $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
+        if ($origin !== '' && $host !== '') {
+            $originHost = (string) (parse_url($origin, PHP_URL_HOST) ?? '');
+            $originPort = parse_url($origin, PHP_URL_PORT);
+            $expected = $originPort !== null ? ($originHost . ':' . $originPort) : $originHost;
+            if (strcasecmp($expected, $host) !== 0 && strcasecmp($originHost, $host) !== 0) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

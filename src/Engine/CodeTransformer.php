@@ -97,11 +97,18 @@ final class CodeTransformer
             }
         }
 
-        if (!empty($norm) && $norm[0]['id'] === T_OPEN_TAG) {
-            $openText = $norm[0]['text'];
-            $newlines = str_repeat("\n", substr_count($openText, "\n"));
-            $norm[0]['text'] = $newlines;
+        // Strip leading T_INLINE_HTML whitespace + T_OPEN_TAG while preserving line numbers
+        $openIdx = 0;
+        if (isset($norm[0]) && $norm[0]['id'] === T_INLINE_HTML && trim($norm[0]['text']) === '') {
+            $norm[0]['text'] = str_repeat("\n", substr_count($norm[0]['text'], "\n"));
             $norm[0]['id'] = T_WHITESPACE;
+            $openIdx = 1;
+        }
+        if (isset($norm[$openIdx]) && $norm[$openIdx]['id'] === T_OPEN_TAG) {
+            $openText = $norm[$openIdx]['text'];
+            $newlines = str_repeat("\n", substr_count($openText, "\n"));
+            $norm[$openIdx]['text'] = $newlines;
+            $norm[$openIdx]['id'] = T_WHITESPACE;
         }
 
         $lastSigIdx = $this->findLastSignificantIndex($norm);
@@ -116,7 +123,12 @@ final class CodeTransformer
         }
 
         $lastTok = $norm[$lastSigIdx];
-        if (!in_array($lastTok['text'], [';', '}', ':', '{'], true) && $lastTok['id'] !== T_CLOSE_TAG) {
+        $needsTrailingSemicolon = !in_array($lastTok['text'], [';', '}', ':', '{'], true) && $lastTok['id'] !== T_CLOSE_TAG;
+        // Also handle trailing `match (...) { ... }` expression without semicolon
+        if (!$needsTrailingSemicolon && $lastTok['text'] === '}') {
+            $needsTrailingSemicolon = $this->isTrailingMatchExpression($norm, $lastSigIdx);
+        }
+        if ($needsTrailingSemicolon) {
             array_splice($norm, $lastSigIdx + 1, 0, [[
                 'id' => null,
                 'text' => ';',
@@ -400,5 +412,66 @@ final class CodeTransformer
         }
 
         return null;
+    }
+
+    /**
+     * Check if a trailing `}` closes a `match (...) { ... }` expression at top level.
+     *
+     * @param array<int, array{id: int|null, text: string, line: int, endLine: int}> $norm
+     */
+    private function isTrailingMatchExpression(array $norm, int $closeBraceIdx): bool
+    {
+        $depth = 0;
+        $openBraceIdx = null;
+        for ($i = $closeBraceIdx; $i >= 0; $i--) {
+            $txt = $norm[$i]['text'];
+            $id = $norm[$i]['id'];
+            if ($txt === '}') {
+                $depth++;
+            } elseif ($txt === '{' || $id === T_CURLY_OPEN || $id === T_DOLLAR_OPEN_CURLY_BRACES) {
+                $depth--;
+                if ($depth === 0) {
+                    $openBraceIdx = $i;
+                    break;
+                }
+            }
+        }
+        if ($openBraceIdx === null) {
+            return false;
+        }
+
+        // Walk backwards past `(...)` before `{`
+        $pDepth = 0;
+        for ($i = $openBraceIdx - 1; $i >= 0; $i--) {
+            $id = $norm[$i]['id'];
+            $txt = $norm[$i]['text'];
+            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT) {
+                continue;
+            }
+            if ($txt === ')') {
+                $pDepth++;
+                continue;
+            }
+            if ($txt === '(') {
+                $pDepth--;
+                if ($pDepth === 0) {
+                    // Find token immediately preceding `(`
+                    for ($j = $i - 1; $j >= 0; $j--) {
+                        $jid = $norm[$j]['id'];
+                        if ($jid === T_WHITESPACE || $jid === T_COMMENT || $jid === T_DOC_COMMENT) {
+                            continue;
+                        }
+                        return $jid === T_MATCH;
+                    }
+                    return false;
+                }
+                continue;
+            }
+            if ($pDepth === 0) {
+                return false;
+            }
+        }
+
+        return false;
     }
 }

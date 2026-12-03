@@ -59,10 +59,16 @@ final class Storage
             $current['history'] = array_slice($current['history'], 0, $this->maxHistory);
         }
 
-        @file_put_contents(
-            $this->stateFile,
-            json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
-        );
+        $json = json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json !== false) {
+            $tmpFile = $this->stateFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
+            if (@file_put_contents($tmpFile, $json, LOCK_EX) !== false) {
+                @rename($tmpFile, $this->stateFile);
+            } else {
+                @unlink($tmpFile);
+                @file_put_contents($this->stateFile, $json, LOCK_EX);
+            }
+        }
 
         return $current;
     }

@@ -31,7 +31,8 @@ RUN chmod +x /opt/better-tinker/bin/better-tinker \
 
 ENV BETTER_TINKER_HOST=0.0.0.0 \
     BETTER_TINKER_PORT=4040 \
-    BETTER_TINKER_DEFAULT_PATH=/workspace
+    BETTER_TINKER_DEFAULT_PATH=/workspace \
+    PHP_CLI_SERVER_WORKERS=4
 
 EXPOSE 4040
 

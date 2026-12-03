@@ -30,10 +30,11 @@ if (str_starts_with($uri, '/api/')) {
 }
 
 $publicDir = realpath(__DIR__ . '/public') ?: (__DIR__ . '/public');
+$publicPrefix = rtrim($publicDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
 $requestedPath = $uri === '/' ? '/index.html' : $uri;
 $candidate = realpath($publicDir . $requestedPath);
 
-if ($candidate !== false && str_starts_with($candidate, $publicDir) && is_file($candidate)) {
+if ($candidate !== false && str_starts_with($candidate, $publicPrefix) && is_file($candidate)) {
     $ext = strtolower(pathinfo($candidate, PATHINFO_EXTENSION));
     $mime = match ($ext) {
         'html' => 'text/html; charset=utf-8',
@@ -43,6 +44,9 @@ if ($candidate !== false && str_starts_with($candidate, $publicDir) && is_file($
         'svg' => 'image/svg+xml',
         'png' => 'image/png',
         'ico' => 'image/x-icon',
+        'ttf' => 'font/ttf',
+        'woff' => 'font/woff',
+        'woff2' => 'font/woff2',
         default => 'application/octet-stream',
     };
     header('Content-Type: ' . $mime);

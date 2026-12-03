@@ -83,10 +83,17 @@ final class LocalRunner
         $stdout = '';
         $stderr = '';
         $timedOut = false;
+        $outputLimitExceeded = false;
+        $maxOutputBytes = 16 * 1024 * 1024; // 16 MB safety ceiling
+        $capturedExitCode = -1;
         $deadline = microtime(true) + max(1, $timeoutSeconds);
 
         while (true) {
             $status = proc_get_status($process);
+            if (!$status['running'] && $capturedExitCode === -1) {
+                $capturedExitCode = (int) $status['exitcode'];
+            }
+
             $read = [];
             if (!feof($pipes[1])) {
                 $read[] = $pipes[1];
@@ -116,10 +123,22 @@ final class LocalRunner
                 }
             }
 
+            if (strlen($stdout) + strlen($stderr) > $maxOutputBytes) {
+                $outputLimitExceeded = true;
+                @proc_terminate($process, 9);
+                break;
+            }
+
             if (!$status['running']) {
-                // Drain remaining buffers
-                $stdout .= (string) stream_get_contents($pipes[1]);
-                $stderr .= (string) stream_get_contents($pipes[2]);
+                // Drain remaining buffers (respecting safety ceiling)
+                $remaining = max(0, $maxOutputBytes - strlen($stdout) - strlen($stderr));
+                if ($remaining > 0) {
+                    $stdout .= (string) stream_get_contents($pipes[1], $remaining);
+                    $remaining = max(0, $maxOutputBytes - strlen($stdout) - strlen($stderr));
+                    if ($remaining > 0) {
+                        $stderr .= (string) stream_get_contents($pipes[2], $remaining);
+                    }
+                }
                 break;
             }
 
@@ -132,7 +151,16 @@ final class LocalRunner
 
         fclose($pipes[1]);
         fclose($pipes[2]);
-        $exitCode = proc_close($process);
+        $closeCode = proc_close($process);
+        $exitCode = $capturedExitCode !== -1 ? $capturedExitCode : $closeCode;
+
+        if ($outputLimitExceeded) {
+            return PayloadGenerator::parseOutput(
+                '',
+                'Output exceeded the 16 MB safety limit and the process was terminated.',
+                $exitCode !== 0 ? $exitCode : 1
+            );
+        }
 
         // Adjust parse-error line numbers if PHP failed before running script body
         if (!$timedOut && strrpos($stdout, PayloadGenerator::JSON_START_MARKER) === false && $stderr !== '') {
