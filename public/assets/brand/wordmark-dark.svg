@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="96" viewBox="0 0 420 96" role="img" aria-label="Better Tinker" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif">
+  <title>Better Tinker</title>
+  <defs>
+    <linearGradient id="bt-word-dark-slate" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#131722"/>
+      <stop offset="1" stop-color="#1c2230"/>
+    </linearGradient>
+    <linearGradient id="bt-word-dark-prompt" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#34d399"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="bt-word-dark-inspect" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="bt-word-dark-rim" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#398a79"/>
+      <stop offset="1" stop-color="#514f78"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(16 16) scale(1)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bt-word-dark-slate)" stroke="url(#bt-word-dark-rim)" stroke-width="2"/>
+    <path d="M16 20 29 32 16 44" fill="none" stroke="url(#bt-word-dark-prompt)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M44 15 Q45.5 23.5 53 26 Q45.5 28.5 44 37 Q42 28.5 35 26 Q42 23.5 44 15Z M34 40H52L49 46H31Z" fill="url(#bt-word-dark-inspect)"/>
+  </g>
+  <text x="98" y="50" font-size="35" font-weight="700" fill="#f1f5f9" letter-spacing="-1.2">Better Tinker</text>
+  <text x="100" y="73" font-size="12" font-weight="600" fill="#8b9bb4" letter-spacing="2">PHP &amp; LARAVEL STUDIO</text>
+</svg>

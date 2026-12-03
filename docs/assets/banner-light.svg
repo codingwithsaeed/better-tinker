@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-label="Better Tinker" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif">
+  <title>Better Tinker</title>
+  <defs>
+    <radialGradient id="bt-banner-light-green" cx="0%" cy="0%" r="85%">
+      <stop stop-color="#10b981" stop-opacity="0.17"/>
+      <stop offset="1" stop-color="#10b981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bt-banner-light-blue" cx="100%" cy="0%" r="85%">
+      <stop stop-color="#6366f1" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="bt-banner-light-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r=".8" fill="#526277" opacity=".24"/>
+    </pattern>
+  </defs>
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="#e9eef5"/>
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="url(#bt-banner-light-green)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="url(#bt-banner-light-blue)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="url(#bt-banner-light-grid)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="20" fill="none" stroke="#dbe3ee"/>
+  <defs>
+    <linearGradient id="bt-banner-light-slate" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#131722"/>
+      <stop offset="1" stop-color="#1c2230"/>
+    </linearGradient>
+    <linearGradient id="bt-banner-light-prompt" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#34d399"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="bt-banner-light-inspect" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="bt-banner-light-rim" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#398a79"/>
+      <stop offset="1" stop-color="#514f78"/>
+    </linearGradient>
+    <radialGradient id="bt-banner-light-sheen" cx="10%" cy="0%" r="85%">
+      <stop stop-color="#34d399" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g transform="translate(347 59) scale(1.4375)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bt-banner-light-slate)" stroke="url(#bt-banner-light-rim)" stroke-width="2"/>
+    <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#bt-banner-light-sheen)"/>
+    <rect x="3" y="3" width="58" height="58" rx="12" fill="none" stroke="white" stroke-opacity=".1" stroke-width=".5"/>
+    <path d="M16 20 29 32 16 44" fill="none" stroke="url(#bt-banner-light-prompt)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M44 15 Q45.5 23.5 53 26 Q45.5 28.5 44 37 Q42 28.5 35 26 Q42 23.5 44 15Z M34 40H52L49 46H31Z" fill="url(#bt-banner-light-inspect)"/>
+  </g>
+  <text x="463" y="129" font-size="65" font-weight="700" fill="#0f172a" letter-spacing="-2.6">Better Tinker</text>
+  <text x="600" y="197" font-size="23" font-weight="500" fill="#526277" text-anchor="middle">Interactive PHP &amp; Laravel scratchpad studio — zero project dependencies</text>
+  <rect x="143" y="242" width="188" height="40" rx="20" fill="#ffffff" stroke="#dbe3ee"/>
+  <circle cx="162" cy="262" r="3" fill="#047857"/>
+  <text x="175" y="267" font-size="15" font-weight="600" fill="#0f172a">Zero Dependencies</text>
+  <rect x="343" y="242" width="162" height="40" rx="20" fill="#ffffff" stroke="#dbe3ee"/>
+  <circle cx="362" cy="262" r="3" fill="#0369a1"/>
+  <text x="375" y="267" font-size="15" font-weight="600" fill="#0f172a">Offline Monaco</text>
+  <rect x="517" y="242" width="182" height="40" rx="20" fill="#ffffff" stroke="#dbe3ee"/>
+  <circle cx="536" cy="262" r="3" fill="#5146ad"/>
+  <text x="549" y="267" font-size="15" font-weight="600" fill="#0f172a">//? Inline Preview</text>
+  <rect x="711" y="242" width="175" height="40" rx="20" fill="#ffffff" stroke="#dbe3ee"/>
+  <circle cx="730" cy="262" r="3" fill="#047857"/>
+  <text x="743" y="267" font-size="15" font-weight="600" fill="#0f172a">SQL N+1 Profiler</text>
+  <rect x="898" y="242" width="159" height="40" rx="20" fill="#ffffff" stroke="#dbe3ee"/>
+  <circle cx="917" cy="262" r="3" fill="#0369a1"/>
+  <text x="930" y="267" font-size="15" font-weight="600" fill="#0f172a">Safe Rollback</text>
+</svg>

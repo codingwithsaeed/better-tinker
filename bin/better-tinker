@@ -63,14 +63,13 @@ if [[ "$HOST" == "0.0.0.0" ]]; then
   URL="http://localhost:${PORT}"
 fi
 
-echo "╔══════════════════════════════════════════════════════════╗"
-echo "║  ⚡ Better Tinker Studio                                 ║"
-echo "║  🌐 URL: ${URL}                              "
-echo "║  🐘 PHP: $(php -r 'echo PHP_VERSION;')                                         "
+printf '\n  >✦  Better Tinker Studio\n\n'
+printf '  URL   %s\n' "$URL"
+printf '  PHP   %s\n' "$(php -r 'echo PHP_VERSION;')"
 if [[ -n "$PROJECT_PATH" ]]; then
-echo "║  📁 App: ${PROJECT_PATH}"
+  printf '  App   %s\n' "$PROJECT_PATH"
 fi
-echo "╚══════════════════════════════════════════════════════════╝"
+printf '\n'
 
 if [[ "$OPEN_BROWSER" -eq 1 ]] && [[ ! -f "/.dockerenv" ]]; then
   if command -v open >/dev/null 2>&1; then

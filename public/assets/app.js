@@ -1720,6 +1720,7 @@
   function applyVisualPreferences() {
     const isDark = (state.preferences.theme || 'dark') === 'dark';
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    document.querySelector('meta[name="theme-color"]').content = isDark ? '#0d1017' : '#e9eef5';
     if (els.iconThemeSun && els.iconThemeMoon) {
       els.iconThemeSun.style.display = isDark ? 'block' : 'none';
       els.iconThemeMoon.style.display = isDark ? 'none' : 'block';

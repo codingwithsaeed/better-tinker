@@ -202,14 +202,20 @@ button, input, select {
 .brand-badge {
   width: 32px;
   height: 32px;
-  border-radius: var(--r-ctrl);
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(99, 102, 241, 0.18));
-  border: 1px solid var(--border-strong);
-  color: var(--emerald);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: linear-gradient(145deg, #131722, #1c2230) padding-box,
+              linear-gradient(135deg, #398a79, #514f78) border-box;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: box-shadow 0.16s ease;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.brand-badge:hover {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 0 0 2px rgba(52, 211, 153, 0.14);
 }
 
 .env-selector {
@@ -1193,6 +1199,19 @@ button, input, select {
   max-width: 340px;
   text-align: center;
   padding: 28px 16px;
+}
+
+.empty-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--emerald);
+  opacity: 0.65;
 }
 
 .shortcut-hint {

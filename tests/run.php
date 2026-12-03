@@ -270,6 +270,19 @@ btAssert(
     'router.php serves Monaco font MIME types (ttf, woff, woff2)'
 );
 
+btAssert(str_contains($routerSrc, "'svg' => 'image/svg+xml'"), 'router.php serves the SVG MIME type');
+foreach ([
+    'public/favicon.svg',
+    'public/assets/brand/logo-mark.svg',
+    'public/assets/brand/wordmark-dark.svg',
+    'public/assets/brand/wordmark-light.svg',
+    'docs/assets/banner-dark.svg',
+    'docs/assets/banner-light.svg',
+    'docs/assets/social-preview.svg',
+] as $asset) {
+    btAssert(is_file($rootDir . '/' . $asset), "Brand asset exists: $asset");
+}
+
 echo "\n9. LocalRunner Cancellation Tests\n";
 btAssert(LocalRunner::cancel('../bad') === false, 'Rejects invalid cancellation ID');
 btAssert(LocalRunner::cancel('nonexistent_run_123') === false, 'Cancelling an unknown run returns false');

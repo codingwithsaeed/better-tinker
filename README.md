@@ -1,6 +1,19 @@
-# Better Tinker
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img src="docs/assets/banner-light.svg" alt="Better Tinker — interactive PHP &amp; Laravel scratchpad studio" width="100%">
+  </picture>
+</p>
 
-A fast, zero-dependency interactive PHP & Laravel scratchpad studio built for local macOS/Linux workflows and Dockerized applications.
+<p align="center">Run PHP locally or in Docker and inspect the result beside your code.</p>
+
+<p align="center">
+  <a href="https://github.com/codingwithsaeed/better-tinker/actions/workflows/ci.yml"><img src="https://github.com/codingwithsaeed/better-tinker/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/PHP-8.1%2B-6366f1" alt="PHP 8.1+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Zero-Dependencies-10b981" alt="Zero Dependencies">
+</p>
 
 Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments (`//?`), profile SQL queries with N+1 detection, and test database mutations safely inside automatic rollback transactions — without installing any package inside your Laravel project.
 
@@ -26,12 +39,20 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
 - **Local-First Security**: `127.0.0.1` default Docker port binding, `X-Better-Tinker` + same-origin validation on mutating `/api/*` endpoints, and atomic JSON state persistence.
 - **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history. Double-click a tab to rename it inline, middle-click to close it, or choose **Duplicate Active Tab** in the palette. Export and import snippets as JSON.
 
+## Preview
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png">
+  <img src="docs/assets/screenshot-light.png" alt="Better Tinker workspace with the code editor and result inspector" width="100%">
+</picture>
+
 ## Quick Start (Local CLI)
 
 Requires **PHP 8.1+** on your machine. No `npm` or `composer install` step required:
 
 ```bash
-git clone <your-repo-url> better-tinker
+git clone https://github.com/codingwithsaeed/better-tinker.git better-tinker
 cd better-tinker
 ./bin/better-tinker
 ```
@@ -73,11 +94,18 @@ Copy the service block from `docker-compose.sidecar.yml` into your Laravel proje
 better-tinker/
 ├── bin/better-tinker          # CLI server launcher
 ├── config/config.php          # Studio configuration & env overrides
+├── docs/assets/               # README banners, screenshots, and social preview
 ├── public/                    # Zero-build Islands Web UI & IntelliSense engine
+│   ├── favicon.svg            # Browser mark
 │   └── assets/
+│       ├── brand/             # Master mark and theme-specific wordmarks
 │       ├── monaco-setup.js    # PHP language, themes, and hover providers
 │       └── output.js          # Result trees, tabular exports, and SQL filters
-├── .github/workflows/ci.yml   # Continuous integration checks
+├── .github/
+│   ├── ISSUE_TEMPLATE/        # Bug reports and feature requests
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/ci.yml       # Continuous integration checks
+├── CONTRIBUTING.md            # Development and contribution guide
 ├── router.php                 # Built-in PHP server router & PSR-4 autoloader
 ├── src/
 │   ├── Engine/                # AST/Token transformer, Introspector, Local & Docker runners
@@ -96,6 +124,10 @@ Run the built-in zero-dependency test suite:
 ```bash
 php tests/run.php
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, architecture guidelines, and checks before opening a pull request.
 
 ## License
 

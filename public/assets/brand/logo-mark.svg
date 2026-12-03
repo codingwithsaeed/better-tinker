@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Better Tinker" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif">
+  <title>Better Tinker</title>
+  <defs>
+    <linearGradient id="bt-master-slate" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#131722"/>
+      <stop offset="1" stop-color="#1c2230"/>
+    </linearGradient>
+    <linearGradient id="bt-master-prompt" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#34d399"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="bt-master-inspect" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="bt-master-rim" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#398a79"/>
+      <stop offset="1" stop-color="#514f78"/>
+    </linearGradient>
+    <radialGradient id="bt-master-sheen" cx="10%" cy="0%" r="85%">
+      <stop stop-color="#34d399" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <g transform="translate(0 0) scale(8)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bt-master-slate)" stroke="url(#bt-master-rim)" stroke-width="2"/>
+    <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#bt-master-sheen)"/>
+    <rect x="3" y="3" width="58" height="58" rx="12" fill="none" stroke="white" stroke-opacity=".1" stroke-width=".5"/>
+    <path d="M16 20 29 32 16 44" fill="none" stroke="url(#bt-master-prompt)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M44 15 Q45.5 23.5 53 26 Q45.5 28.5 44 37 Q42 28.5 35 26 Q42 23.5 44 15Z M34 40H52L49 46H31Z" fill="url(#bt-master-inspect)"/>
+  </g>
+</svg>
