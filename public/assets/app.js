@@ -459,7 +459,8 @@
           language: 'bt-php',
           theme: isDark ? 'bt-dark' : 'bt-light',
           automaticLayout: true,
-          fontFamily: 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace',
+          fontFamily: '"JetBrains Mono", "Vazirmatn", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace',
+          fontWeight: '500',
           fontSize: fs,
           lineHeight: Math.round(fs * 1.6),
           fontLigatures: true,
@@ -905,11 +906,13 @@
     const popupEstHeight = Math.min(268, state.acItems.length * 31 + 12);
     let top = 24;
     let left = 24;
+    let popupWidth = 420;
 
     if (monacoEditor && els.editorStage) {
       const model = monacoEditor.getModel();
       const stageRect = els.editorStage.getBoundingClientRect();
       const monacoRect = els.monacoContainer.getBoundingClientRect();
+      popupWidth = Math.min(420, Math.max(240, Math.floor(stageRect.width - 16)));
       const startPos = model ? model.getPositionAt(result.replaceRange[0]) : monacoEditor.getPosition();
       const vis = startPos ? monacoEditor.getScrolledVisiblePosition(startPos) : null;
       if (vis) {
@@ -923,7 +926,9 @@
         if (relBottom + popupEstHeight > stageRect.height && relTop - popupEstHeight - 4 >= 0) {
           top = relTop - popupEstHeight - 4;
         }
-        left = Math.max(8, Math.min(Math.max(8, stageRect.width - 380), relLeft));
+        left = Math.max(8, Math.min(Math.max(8, stageRect.width - popupWidth - 8), relLeft));
+      } else {
+        left = Math.max(8, Math.min(Math.max(8, stageRect.width - popupWidth - 8), left));
       }
     } else {
       const before = fullCode.slice(0, result.replaceRange[0]);
@@ -937,6 +942,7 @@
       const sLeft = els.codeCanvas ? els.codeCanvas.scrollLeft : 0;
       const viewW = els.codeCanvas ? els.codeCanvas.clientWidth : els.codeInput.clientWidth;
       const viewH = els.codeCanvas ? els.codeCanvas.clientHeight : els.codeInput.clientHeight;
+      popupWidth = Math.min(420, Math.max(240, Math.floor(viewW - 16)));
 
       const caretBottom = 16 + (lineIdx + 1) * lh;
       const caretTop = 16 + lineIdx * lh;
@@ -947,9 +953,10 @@
       }
 
       const rawLeft = 16 + colLen * cw;
-      left = Math.max(sLeft + 8, Math.min(sLeft + Math.max(8, viewW - 380), rawLeft));
+      left = Math.max(sLeft + 8, Math.min(sLeft + Math.max(8, viewW - popupWidth - 8), rawLeft));
     }
 
+    els.acPopup.style.width = `${popupWidth}px`;
     els.acPopup.style.top = `${top}px`;
     els.acPopup.style.left = `${left}px`;
     renderAutocompletePopup();
@@ -971,7 +978,21 @@
       `;
     }).join('');
 
-    els.acPopup.querySelector('.ac-item.selected')?.scrollIntoView({ block: 'nearest' });
+    const selectedEl = els.acPopup.querySelector('.ac-item.selected');
+    if (selectedEl) {
+      const itemTop = selectedEl.offsetTop;
+      const itemBottom = itemTop + selectedEl.offsetHeight;
+      const viewTop = els.acPopup.scrollTop;
+      const viewBottom = viewTop + els.acPopup.clientHeight;
+      if (itemTop < viewTop) {
+        els.acPopup.scrollTop = Math.max(0, itemTop - 4);
+      } else if (itemBottom > viewBottom) {
+        els.acPopup.scrollTop = itemBottom - els.acPopup.clientHeight + 4;
+      }
+    }
+    if (els.editorStage && els.editorStage.scrollLeft !== 0) {
+      els.editorStage.scrollLeft = 0;
+    }
 
     els.acPopup.querySelectorAll('.ac-item').forEach((node) => {
       node.addEventListener('mousedown', (e) => {
@@ -1728,7 +1749,7 @@
   function applyVisualPreferences() {
     const isDark = (state.preferences.theme || 'dark') === 'dark';
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
-    document.querySelector('meta[name="theme-color"]').content = isDark ? '#0d1017' : '#e9eef5';
+    document.querySelector('meta[name="theme-color"]').content = isDark ? '#050608' : '#e4e6eb';
     if (els.iconThemeSun && els.iconThemeMoon) {
       els.iconThemeSun.style.display = isDark ? 'block' : 'none';
       els.iconThemeMoon.style.display = isDark ? 'none' : 'block';
