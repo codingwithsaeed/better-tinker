@@ -1,0 +1,23 @@
+# Version control & local metadata
+.git
+.gitignore
+.DS_Store
+.idea
+.vscode
+
+# Local runtime state (never bake user data into the image)
+storage/*.json
+storage/*.lock
+storage/*.tmp.*
+
+# Dependencies & build artifacts
+vendor
+composer.lock
+node_modules
+
+# Docs, screenshots & dev tooling
+docs
+tests
+.github
+*.log
+docker-compose*.yml

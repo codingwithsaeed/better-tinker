@@ -66,7 +66,8 @@ final class LocalRunner
             2 => ['pipe', 'w'],
         ];
 
-        $env = $_ENV;
+        // $_ENV depends on variables_order and is often empty; getenv() reflects the real environment.
+        $env = (getenv() ?: []) + $_ENV;
         $env['PATH'] = EnvFinder::enrichedPath();
 
         $process = @proc_open($cmd, $descriptors, $pipes, $cwd, $env);
@@ -79,21 +80,31 @@ final class LocalRunner
         $cancelFile = null;
         $cancelled = false;
         $capturedExitCode = -1;
+        $childPid = 0;
         if ($validRunId !== null) {
             $pidFile = self::pidFile($validRunId);
             $cancelFile = self::cancelFile($validRunId);
             @unlink($cancelFile);
             $initStatus = proc_get_status($process);
-            if (!empty($initStatus['pid'])) {
-                file_put_contents($pidFile, (string) $initStatus['pid'], LOCK_EX);
+            $childPid = (int) ($initStatus['pid'] ?? 0);
+            if ($childPid > 0) {
+                file_put_contents($pidFile, (string) $childPid, LOCK_EX);
             }
             if (!$initStatus['running']) {
                 $capturedExitCode = (int) $initStatus['exitcode'];
             }
+        } else {
+            $initStatus = proc_get_status($process);
+            $childPid = (int) ($initStatus['pid'] ?? 0);
         }
 
-        fwrite($pipes[0], $stdinPayload);
-        fclose($pipes[0]);
+        // Stream stdin without blocking: a huge payload must not stall past the timeout.
+        stream_set_blocking($pipes[0], false);
+        $stdinOffset = 0;
+        $stdinLength = strlen($stdinPayload);
+        if ($stdinLength === 0) {
+            fclose($pipes[0]);
+        }
 
         stream_set_blocking($pipes[1], false);
         stream_set_blocking($pipes[2], false);
@@ -114,7 +125,7 @@ final class LocalRunner
             if ($cancelFile !== null && is_file($cancelFile)) {
                 $cancelled = true;
                 if ($status['running']) {
-                    @proc_terminate($process, 9);
+                    self::terminateProcess($process, $childPid);
                 }
                 break;
             }
@@ -127,15 +138,20 @@ final class LocalRunner
                 $read[] = $pipes[2];
             }
 
-            if (empty($read)) {
+            $write = [];
+            if ($stdinOffset < $stdinLength && is_resource($pipes[0])) {
+                $write[] = $pipes[0];
+            }
+
+            if (empty($read) && empty($write)) {
                 if (!$status['running']) {
                     break;
                 }
                 usleep(10000);
             } else {
-                $write = null;
                 $except = null;
                 @stream_select($read, $write, $except, 0, 50000);
+
                 foreach ($read as $stream) {
                     $chunk = fread($stream, 65536);
                     if ($chunk !== false && $chunk !== '') {
@@ -146,11 +162,29 @@ final class LocalRunner
                         }
                     }
                 }
+
+                foreach ($write as $stream) {
+                    $written = @fwrite($stream, substr($stdinPayload, $stdinOffset, 65536));
+                    if ($written === false || $written === 0) {
+                        // Child stopped consuming input; close our end and keep reading its output.
+                        if (is_resource($pipes[0])) {
+                            fclose($pipes[0]);
+                        }
+                        $stdinOffset = $stdinLength;
+                        break;
+                    }
+                    $stdinOffset += $written;
+                    if ($stdinOffset >= $stdinLength) {
+                        if (is_resource($pipes[0])) {
+                            fclose($pipes[0]);
+                        }
+                    }
+                }
             }
 
             if (strlen($stdout) + strlen($stderr) > $maxOutputBytes) {
                 $outputLimitExceeded = true;
-                @proc_terminate($process, 9);
+                self::terminateProcess($process, $childPid);
                 break;
             }
 
@@ -169,11 +203,14 @@ final class LocalRunner
 
             if (microtime(true) > $deadline) {
                 $timedOut = true;
-                @proc_terminate($process, 9);
+                self::terminateProcess($process, $childPid);
                 break;
             }
         }
 
+        if (is_resource($pipes[0])) {
+            fclose($pipes[0]);
+        }
         fclose($pipes[1]);
         fclose($pipes[2]);
         $closeCode = proc_close($process);
@@ -237,6 +274,32 @@ final class LocalRunner
             @exec('kill -TERM ' . $pid . ' 2>/dev/null');
         }
         return true;
+    }
+
+    /**
+     * Terminate the child process and anything it spawned (e.g. the PHP process behind `docker exec`).
+     *
+     * @param resource $process
+     */
+    private static function terminateProcess($process, int $pid): void
+    {
+        @proc_terminate($process, 15);
+
+        if ($pid > 0 && PHP_OS_FAMILY !== 'Windows') {
+            // Children do not always die with their parent (wrapper scripts, docker CLI, ...).
+            @exec('pkill -TERM -P ' . $pid . ' 2>/dev/null');
+        }
+
+        if (function_exists('posix_kill') && function_exists('posix_getpgid')) {
+            $childPgid = @posix_getpgid($pid);
+            $ownPgid = @posix_getpgid(getmypid());
+            // Never signal our own process group: only when the child leads a separate one.
+            if ($childPgid !== false && $ownPgid !== false && $childPgid !== $ownPgid) {
+                @posix_kill(-$childPgid, 15);
+            }
+        }
+
+        @proc_terminate($process, 9);
     }
 
     private static function normalizeRunId(?string $runId): ?string

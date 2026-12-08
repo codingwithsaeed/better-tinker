@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace BetterTinker\Engine;
 
+use BetterTinker\Support\Cache;
 use BetterTinker\Support\EnvFinder;
 
 final class DockerRunner
 {
+    private const AVAILABILITY_TTL = 15;
+    private const CONTAINERS_TTL = 10;
+
     private int $defaultTimeout;
 
     public function __construct(int $defaultTimeout = 30)
@@ -15,17 +19,25 @@ final class DockerRunner
         $this->defaultTimeout = $defaultTimeout;
     }
 
-    public function isAvailable(): bool
+    public function isAvailable(bool $fresh = false): bool
     {
         $bin = EnvFinder::findDockerBinary();
         if ($bin === null) {
             return false;
         }
-        $cmd = escapeshellarg($bin) . ' info --format "{{.ServerVersion}}" 2>/dev/null';
-        $out = [];
-        $code = 1;
-        @exec($cmd, $out, $code);
-        return $code === 0 && !empty($out);
+
+        $key = 'docker-available-' . md5($bin);
+        if ($fresh) {
+            Cache::forget($key);
+        }
+
+        return (bool) Cache::remember($key, self::AVAILABILITY_TTL, static function () use ($bin): bool {
+            $cmd = escapeshellarg($bin) . ' info --format "{{.ServerVersion}}" 2>/dev/null';
+            $out = [];
+            $code = 1;
+            @exec($cmd, $out, $code);
+            return $code === 0 && !empty($out);
+        });
     }
 
     /**
@@ -33,12 +45,29 @@ final class DockerRunner
      *
      * @return array<int, array{id: string, name: string, image: string, status: string, workdir: string, is_php_likely: bool}>
      */
-    public function listContainers(): array
+    public function listContainers(bool $fresh = false): array
     {
         $bin = EnvFinder::findDockerBinary();
         if ($bin === null) {
             return [];
         }
+
+        $key = 'docker-containers-' . md5($bin);
+        if ($fresh) {
+            Cache::forget($key);
+        }
+
+        /** @var array<int, array{id: string, name: string, image: string, status: string, workdir: string, is_php_likely: bool}> $cached */
+        $cached = Cache::remember($key, self::CONTAINERS_TTL, fn(): array => $this->discoverContainers($bin));
+
+        return $cached;
+    }
+
+    /**
+     * @return array<int, array{id: string, name: string, image: string, status: string, workdir: string, is_php_likely: bool}>
+     */
+    private function discoverContainers(string $bin): array
+    {
 
         $cmd = escapeshellarg($bin) . ' ps --format "{{json .}}" 2>/dev/null';
         $lines = [];
@@ -48,7 +77,7 @@ final class DockerRunner
             return [];
         }
 
-        $containers = [];
+        $rows = [];
         foreach ($lines as $line) {
             $row = json_decode(trim($line), true);
             if (!is_array($row)) {
@@ -56,25 +85,32 @@ final class DockerRunner
             }
             $id = (string) ($row['ID'] ?? '');
             $name = (string) ($row['Names'] ?? $id);
-            $image = (string) ($row['Image'] ?? '');
-            $status = (string) ($row['Status'] ?? '');
 
             // Skip self if better-tinker is running inside Docker with docker.sock
             if (str_contains(strtolower($name), 'better-tinker')) {
                 continue;
             }
 
-            $workdir = $this->inspectWorkdir($bin, $id);
-            $haystack = strtolower($name . ' ' . $image);
-            $isPhpLikely = (bool) preg_match('/(php|laravel|sail|app|fpm|frankenphp|octane|web)/', $haystack);
-
-            $containers[] = [
+            $rows[] = [
                 'id' => $id,
                 'name' => $name,
-                'image' => $image,
-                'status' => $status,
-                'workdir' => $workdir,
-                'is_php_likely' => $isPhpLikely,
+                'image' => (string) ($row['Image'] ?? ''),
+                'status' => (string) ($row['Status'] ?? ''),
+            ];
+        }
+
+        $workdirs = $this->inspectWorkdirs($bin, array_column($rows, 'id'));
+
+        $containers = [];
+        foreach ($rows as $row) {
+            $haystack = strtolower($row['name'] . ' ' . $row['image']);
+            $containers[] = [
+                'id' => $row['id'],
+                'name' => $row['name'],
+                'image' => $row['image'],
+                'status' => $row['status'],
+                'workdir' => $workdirs[$row['id']] ?? '/var/www/html',
+                'is_php_likely' => (bool) preg_match('/(php|laravel|sail|app|fpm|frankenphp|octane|web)/', $haystack),
             ];
         }
 
@@ -126,16 +162,48 @@ final class DockerRunner
         return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $runId);
     }
 
-    private function inspectWorkdir(string $dockerBin, string $containerId): string
+    /**
+     * Resolve working directories for many containers with a single `docker inspect` call.
+     *
+     * @param array<int, string> $containerIds
+     * @return array<string, string> map of short container id => workdir
+     */
+    private function inspectWorkdirs(string $dockerBin, array $containerIds): array
     {
-        $cmd = escapeshellarg($dockerBin) . ' inspect --format "{{.Config.WorkingDir}}" ' . escapeshellarg($containerId) . ' 2>/dev/null';
+        $containerIds = array_values(array_filter($containerIds, static fn(string $id): bool => $id !== ''));
+        if ($containerIds === []) {
+            return [];
+        }
+
+        $cmd = escapeshellarg($dockerBin)
+            . ' inspect --format "{{.Id}}|{{.Config.WorkingDir}}" '
+            . implode(' ', array_map('escapeshellarg', $containerIds))
+            . ' 2>/dev/null';
         $out = [];
         $code = 1;
         @exec($cmd, $out, $code);
-        $wd = trim(implode('', $out));
-        if ($code === 0 && $wd !== '' && $wd !== '/') {
-            return $wd;
+        if ($code !== 0) {
+            return [];
         }
-        return '/var/www/html';
+
+        $map = [];
+        foreach ($out as $line) {
+            $line = trim($line);
+            if ($line === '' || !str_contains($line, '|')) {
+                continue;
+            }
+            [$fullId, $workdir] = explode('|', $line, 2);
+            if ($workdir === '' || $workdir === '/') {
+                continue;
+            }
+            foreach ($containerIds as $shortId) {
+                if ($shortId !== '' && str_starts_with($fullId, $shortId)) {
+                    $map[$shortId] = $workdir;
+                    break;
+                }
+            }
+        }
+
+        return $map;
     }
 }

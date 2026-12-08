@@ -47,30 +47,23 @@ final class Storage
      */
     public function save(array $patch): array
     {
-        $current = $this->load();
+        return $this->withLock(function () use ($patch): array {
+            $current = $this->load();
 
-        foreach (['tabs', 'activeTabId', 'savedSnippets', 'recentProjects', 'preferences', 'history'] as $key) {
-            if (array_key_exists($key, $patch)) {
-                $current[$key] = $patch[$key];
+            foreach (['tabs', 'activeTabId', 'savedSnippets', 'recentProjects', 'preferences', 'history'] as $key) {
+                if (array_key_exists($key, $patch)) {
+                    $current[$key] = $patch[$key];
+                }
             }
-        }
 
-        if (isset($current['history']) && is_array($current['history'])) {
-            $current['history'] = array_slice($current['history'], 0, $this->maxHistory);
-        }
-
-        $json = json_encode($current, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($json !== false) {
-            $tmpFile = $this->stateFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
-            if (@file_put_contents($tmpFile, $json, LOCK_EX) !== false) {
-                @rename($tmpFile, $this->stateFile);
-            } else {
-                @unlink($tmpFile);
-                @file_put_contents($this->stateFile, $json, LOCK_EX);
+            if (isset($current['history']) && is_array($current['history'])) {
+                $current['history'] = array_slice($current['history'], 0, $this->maxHistory);
             }
-        }
 
-        return $current;
+            $this->write($current);
+
+            return $current;
+        });
     }
 
     /**
@@ -78,22 +71,67 @@ final class Storage
      */
     public function appendHistory(array $entry): void
     {
-        $state = $this->load();
-        $history = is_array($state['history'] ?? null) ? $state['history'] : [];
+        $this->withLock(function () use ($entry): void {
+            $state = $this->load();
+            $history = is_array($state['history'] ?? null) ? $state['history'] : [];
 
-        if (!empty($history)) {
-            $first = $history[0];
-            if (
-                ($first['code'] ?? '') === ($entry['code'] ?? '') &&
-                ($first['targetLabel'] ?? '') === ($entry['targetLabel'] ?? '')
-            ) {
-                array_shift($history);
+            if (!empty($history)) {
+                $first = $history[0];
+                if (
+                    ($first['code'] ?? '') === ($entry['code'] ?? '') &&
+                    ($first['targetLabel'] ?? '') === ($entry['targetLabel'] ?? '')
+                ) {
+                    array_shift($history);
+                }
             }
+
+            array_unshift($history, $entry);
+            $state['history'] = array_slice($history, 0, $this->maxHistory);
+            $this->write($state);
+        });
+    }
+
+    /**
+     * Serialize read-modify-write cycles across the multiple PHP dev-server workers.
+     *
+     * @template T
+     * @param callable():T $callback
+     * @return T
+     */
+    private function withLock(callable $callback): mixed
+    {
+        $lockFile = $this->stateFile . '.lock';
+        $handle = @fopen($lockFile, 'c');
+        if ($handle === false) {
+            return $callback();
         }
 
-        array_unshift($history, $entry);
-        $state['history'] = array_slice($history, 0, $this->maxHistory);
-        $this->save($state);
+        try {
+            @flock($handle, LOCK_EX);
+            return $callback();
+        } finally {
+            @flock($handle, LOCK_UN);
+            @fclose($handle);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $state
+     */
+    private function write(array $state): void
+    {
+        $json = json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json === false) {
+            return;
+        }
+
+        $tmpFile = $this->stateFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
+        if (@file_put_contents($tmpFile, $json, LOCK_EX) !== false) {
+            @rename($tmpFile, $this->stateFile);
+        } else {
+            @unlink($tmpFile);
+            @file_put_contents($this->stateFile, $json, LOCK_EX);
+        }
     }
 
     /**

@@ -6,12 +6,43 @@ namespace BetterTinker\Support;
 
 final class EnvFinder
 {
+    private const BINARY_CACHE_TTL = 60;
+
     /**
      * Discover available PHP CLI binaries on macOS, Linux, Windows, Herd, and Docker.
+     * Probing every candidate spawns a subprocess, so results are cached briefly.
      *
      * @return array<int, array{path: string, version: string, label: string}>
      */
-    public static function findPhpBinaries(): array
+    public static function findPhpBinaries(bool $fresh = false): array
+    {
+        $key = 'php-binaries-' . md5(implode('|', [
+            getenv('HOME') ?: '',
+            getenv('PATH') ?: '',
+            getenv('BETTER_TINKER_PHP_BIN') ?: '',
+        ]));
+
+        if ($fresh) {
+            Cache::forget($key);
+        }
+
+        /** @var array<int, array{path: string, version: string, label: string}> $found */
+        $found = Cache::remember($key, self::BINARY_CACHE_TTL, static fn(): array => self::discoverPhpBinaries());
+
+        // A cached path may have been uninstalled in the meantime; fall back to a fresh scan.
+        if ($found !== [] && !is_executable($found[0]['path'])) {
+            Cache::forget($key);
+            $found = self::discoverPhpBinaries();
+            Cache::set($key, $found, self::BINARY_CACHE_TTL);
+        }
+
+        return $found;
+    }
+
+    /**
+     * @return array<int, array{path: string, version: string, label: string}>
+     */
+    private static function discoverPhpBinaries(): array
     {
         $candidates = [];
 

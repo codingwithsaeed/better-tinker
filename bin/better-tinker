@@ -80,4 +80,4 @@ if [[ "$OPEN_BROWSER" -eq 1 ]] && [[ ! -f "/.dockerenv" ]]; then
 fi
 
 export PHP_CLI_SERVER_WORKERS="${PHP_CLI_SERVER_WORKERS:-4}"
-exec php -d memory_limit=512M -S "${HOST}:${PORT}" -t "${ROOT_DIR}/public" "${ROOT_DIR}/router.php"
+exec php -d memory_limit=512M -d opcache.enable_cli=1 -S "${HOST}:${PORT}" -t "${ROOT_DIR}/public" "${ROOT_DIR}/router.php"

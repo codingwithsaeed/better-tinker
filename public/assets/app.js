@@ -183,7 +183,15 @@
       opts.body = JSON.stringify(body);
     }
     const res = await fetch(path, opts);
-    return await res.json();
+    const text = await res.text();
+    if (!text) {
+      return { ok: res.ok };
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { ok: false, error: `Invalid response from ${path} (HTTP ${res.status})` };
+    }
   }
 
   function showToast(msg) {
@@ -2232,12 +2240,20 @@
   }
 
   async function init() {
+    // Start the status request in parallel with Monaco initialization.
+    const statusPromise = api('/api/status');
     await initMonacoEditor();
     bindEvents();
-    const res = await api('/api/status');
+    const res = await statusPromise;
 
     state.phpBinaries = res.php_binaries || [];
-    state.phpSymbols = res.php_symbols || { functions: [], classes: [], constants: [] };
+    state.phpSymbols = { functions: [], classes: [], constants: [] };
+    // The symbol table is large; fetch it lazily so the first paint is not blocked.
+    api('/api/symbols')
+      .then((symbols) => {
+        if (symbols && symbols.php_symbols) state.phpSymbols = symbols.php_symbols;
+      })
+      .catch(() => {});
     state.dockerAvailable = Boolean(res.docker?.available);
     state.containers = res.docker?.containers || [];
 

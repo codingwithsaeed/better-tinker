@@ -86,7 +86,15 @@ foreach ($phpFiles as $file) {
 }
 
 echo "\n2. JS Syntax Checks\n";
-$nodeCandidates = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node', '/Users/saeed/.nvm/versions/node/v24.18.1/bin/node'];
+$nodeCandidates = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node'];
+$homeDir = getenv('HOME') ?: '';
+if ($homeDir !== '') {
+    $nvmNodes = glob($homeDir . '/.nvm/versions/node/*/bin/node') ?: [];
+    rsort($nvmNodes);
+    foreach ($nvmNodes as $nvmNode) {
+        $nodeCandidates[] = $nvmNode;
+    }
+}
 $nodeBin = null;
 foreach ($nodeCandidates as $candidate) {
     if ($candidate === 'node') {

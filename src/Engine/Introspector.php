@@ -79,6 +79,62 @@ final class Introspector
         ];
     }
 
+    /**
+     * Stable cache key for an inspection target. For local projects it includes
+     * the newest mtime under app/ (capped scan) so edits invalidate the cache.
+     *
+     * @param array{driver?: string, projectPath?: string, phpBinary?: string, dockerContainer?: string, dockerWorkdir?: string} $target
+     */
+    public static function targetFingerprint(array $target): string
+    {
+        $driver = (string) ($target['driver'] ?? 'local');
+        if ($driver === 'docker') {
+            return md5(implode('|', [
+                'docker',
+                (string) ($target['dockerContainer'] ?? ''),
+                (string) ($target['dockerWorkdir'] ?? ''),
+            ]));
+        }
+
+        $path = (string) ($target['projectPath'] ?? '');
+        $parts = ['local', $path, (string) ($target['phpBinary'] ?? '')];
+
+        if ($path !== '' && is_dir($path)) {
+            $maxMtime = 0;
+            foreach (['/composer.json', '/composer.lock', '/artisan', '/.env'] as $marker) {
+                $file = $path . $marker;
+                if (is_file($file)) {
+                    $maxMtime = max($maxMtime, (int) @filemtime($file));
+                }
+            }
+
+            $count = 0;
+            $appDir = $path . '/app';
+            if (is_dir($appDir)) {
+                try {
+                    $it = new \RecursiveIteratorIterator(
+                        new \RecursiveDirectoryIterator($appDir, \FilesystemIterator::SKIP_DOTS)
+                    );
+                    foreach ($it as $file) {
+                        if ($file->isFile() && $file->getExtension() === 'php') {
+                            $maxMtime = max($maxMtime, (int) $file->getMTime());
+                            if (++$count >= 500) {
+                                break;
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // Unreadable subtree: fingerprint on what we have.
+                }
+            }
+
+            $parts[] = (string) $maxMtime;
+            $parts[] = (string) $count;
+        }
+
+        return md5(implode('|', $parts));
+    }
+
     private function buildIntrospectionScript(string $explicitCwd): string
     {
         $transformer = new CodeTransformer();

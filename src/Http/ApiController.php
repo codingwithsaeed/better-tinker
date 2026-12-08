@@ -9,6 +9,7 @@ use BetterTinker\Engine\DockerRunner;
 use BetterTinker\Engine\Introspector;
 use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
+use BetterTinker\Support\Cache;
 use BetterTinker\Support\EnvFinder;
 use BetterTinker\Support\Storage;
 
@@ -30,6 +31,7 @@ final class ApiController
             (string) $config['storage_dir'],
             (int) ($config['max_history_items'] ?? 100)
         );
+        Cache::useDirectory((string) $config['storage_dir']);
         $timeout = (int) ($config['default_timeout_seconds'] ?? 30);
         $this->localRunner = new LocalRunner($timeout);
         $this->dockerRunner = new DockerRunner($timeout);
@@ -50,11 +52,22 @@ final class ApiController
                 return;
             }
 
-            $body = $this->readJsonBody();
+            try {
+                $body = $this->readJsonBody();
+            } catch (\JsonException $e) {
+                $this->sendJson([
+                    'ok' => false,
+                    'error' => 'Invalid JSON request body: ' . $e->getMessage(),
+                ], 400);
+                return;
+            }
+
+            $refresh = !empty($_GET['refresh']);
 
             $response = match (true) {
-                $method === 'GET' && $uriPath === '/api/status' => $this->status(),
-                $method === 'GET' && $uriPath === '/api/containers' => $this->containers(),
+                $method === 'GET' && $uriPath === '/api/status' => $this->status($refresh),
+                $method === 'GET' && $uriPath === '/api/symbols' => $this->symbols(),
+                $method === 'GET' && $uriPath === '/api/containers' => $this->containers($refresh),
                 $method === 'POST' && $uriPath === '/api/fs/browse' => $this->browseFilesystem($body),
                 $method === 'POST' && $uriPath === '/api/introspect' => $this->introspect($body),
                 $method === 'POST' && $uriPath === '/api/execute' => $this->execute($body),
@@ -63,7 +76,7 @@ final class ApiController
                 default => $this->notFound($uriPath),
             };
 
-            echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $this->sendJson($response);
         } catch (\Throwable $e) {
             http_response_code(500);
             echo json_encode([
@@ -76,11 +89,11 @@ final class ApiController
     /**
      * @return array<string, mixed>
      */
-    private function status(): array
+    private function status(bool $fresh = false): array
     {
-        $phpBinaries = EnvFinder::findPhpBinaries();
-        $dockerAvailable = $this->dockerRunner->isAvailable();
-        $containers = $dockerAvailable ? $this->dockerRunner->listContainers() : [];
+        $phpBinaries = EnvFinder::findPhpBinaries($fresh);
+        $dockerAvailable = $this->dockerRunner->isAvailable($fresh);
+        $containers = $dockerAvailable ? $this->dockerRunner->listContainers($fresh) : [];
         $state = $this->storage->load();
 
         $defaultPath = (string) ($this->config['default_project_path'] ?? '');
@@ -110,12 +123,24 @@ final class ApiController
                 'running_in_docker' => is_file('/.dockerenv'),
             ],
             'php_binaries' => $phpBinaries,
-            'php_symbols' => $this->getPhpBuiltinSymbols(),
             'docker' => [
                 'available' => $dockerAvailable,
                 'containers' => $containers,
             ],
             'state' => $state,
+        ];
+    }
+
+    /**
+     * IntelliSense symbol tables served lazily (they are ~200KB and rarely change).
+     *
+     * @return array<string, mixed>
+     */
+    private function symbols(): array
+    {
+        return [
+            'ok' => true,
+            'php_symbols' => $this->getPhpBuiltinSymbols(),
         ];
     }
 
@@ -223,13 +248,13 @@ final class ApiController
     /**
      * @return array<string, mixed>
      */
-    private function containers(): array
+    private function containers(bool $fresh = false): array
     {
-        $available = $this->dockerRunner->isAvailable();
+        $available = $this->dockerRunner->isAvailable($fresh);
         return [
             'ok' => true,
             'available' => $available,
-            'containers' => $available ? $this->dockerRunner->listContainers() : [],
+            'containers' => $available ? $this->dockerRunner->listContainers($fresh) : [],
         ];
     }
 
@@ -333,8 +358,18 @@ final class ApiController
      */
     private function introspect(array $body): array
     {
-        $introspector = new Introspector($this->localRunner, $this->dockerRunner);
-        $info = $introspector->inspect($body);
+        // Booting the target Laravel app is expensive; cache by target fingerprint
+        // (project path + file mtimes) and let the UI force a refresh explicitly.
+        $cacheKey = 'introspection-' . Introspector::targetFingerprint($body);
+        $info = empty($body['refresh']) ? Cache::get($cacheKey, 600) : null;
+
+        if (!is_array($info)) {
+            $introspector = new Introspector($this->localRunner, $this->dockerRunner);
+            $info = $introspector->inspect($body);
+            if (!empty($info['ok'])) {
+                Cache::set($cacheKey, $info, 600);
+            }
+        }
 
         $driver = (string) ($body['driver'] ?? 'local');
         $state = $this->storage->load();
@@ -509,6 +544,7 @@ final class ApiController
 
     /**
      * @return array<string, mixed>
+     * @throws \JsonException when the body is not a valid JSON object
      */
     private function readJsonBody(): array
     {
@@ -516,7 +552,39 @@ final class ApiController
         if ($raw === false || trim($raw) === '') {
             return [];
         }
-        $decoded = json_decode($raw, true);
-        return is_array($decoded) ? $decoded : [];
+        $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded)) {
+            throw new \JsonException('Expected a JSON object.');
+        }
+        return $decoded;
+    }
+
+    /**
+     * Emit JSON with optional gzip compression (the symbol and introspection
+     * payloads are large enough that compression is worth it).
+     *
+     * @param array<string, mixed> $response
+     */
+    private function sendJson(array $response, int $status = 200): void
+    {
+        http_response_code($status);
+
+        $json = json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) {
+            return;
+        }
+
+        $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''));
+        if (strlen($json) > 1024 && str_contains($accept, 'gzip') && function_exists('gzencode')) {
+            $compressed = gzencode($json, 6);
+            if ($compressed !== false) {
+                header('Content-Encoding: gzip');
+                header('Vary: Accept-Encoding');
+                echo $compressed;
+                return;
+            }
+        }
+
+        echo $json;
     }
 }
