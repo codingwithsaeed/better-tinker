@@ -195,12 +195,12 @@
       <!-- Island 2: Output & Laravel Inspector -->
       <section id="inspectorPane" class="inspector-pane island">
         <div class="island-bar">
-          <nav class="inspector-tabs" role="tablist">
-            <button class="out-tab active" data-panel="result" type="button">Output</button>
-            <button class="out-tab" data-panel="queries" type="button">
+          <nav class="inspector-tabs" role="tablist" aria-label="Inspector panels">
+            <button class="out-tab active" data-panel="result" type="button" role="tab" aria-selected="true">Output</button>
+            <button class="out-tab" data-panel="queries" type="button" role="tab" aria-selected="false">
               Queries <span id="badgeQueries" class="tab-counter" style="display:none;">0</span>
             </button>
-            <button id="tabBtnModels" class="out-tab" data-panel="models" type="button">
+            <button id="tabBtnModels" class="out-tab" data-panel="models" type="button" role="tab" aria-selected="false">
               Models <span id="badgeModels" class="tab-counter" style="display:none;">0</span>
             </button>
           </nav>
@@ -307,7 +307,7 @@
   </div>
 
   <!-- VS Code Command Palette Modal (Cmd + K) -->
-  <div id="paletteModal" class="modal-backdrop" style="display:none;">
+  <div id="paletteModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="modal palette-modal island">
       <div class="palette-input-wrap">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -321,10 +321,10 @@
   </div>
 
   <!-- Environment & Project Modal -->
-  <div id="envModal" class="modal-backdrop" style="display:none;">
+  <div id="envModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="envModalTitle">
     <div class="modal island">
       <div class="modal-head">
-        <h3 class="modal-title">Execution Environment</h3>
+        <h3 id="envModalTitle" class="modal-title">Execution Environment</h3>
         <button id="btnCloseEnvModal" class="icon-btn small" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -395,10 +395,10 @@
   </div>
 
   <!-- Save Snippet Modal -->
-  <div id="snippetModal" class="modal-backdrop" style="display:none;">
+  <div id="snippetModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="snippetModalTitle">
     <div class="modal compact island">
       <div class="modal-head">
-        <h3 class="modal-title">Save Snippet</h3>
+        <h3 id="snippetModalTitle" class="modal-title">Save Snippet</h3>
         <button id="btnCloseSnippetModal" class="icon-btn small" type="button">✕</button>
       </div>
       <div class="modal-body">
@@ -411,7 +411,7 @@
     </div>
   </div>
 
-  <div id="toast" class="toast" style="display:none;"></div>
+  <div id="toast" class="toast" style="display:none;" role="status" aria-live="polite"></div>
 
   <script src="/assets/vendor/monaco/vs/loader.js?v=9.2"></script>
   <script src="/assets/monaco-setup.js?v=9.2"></script>

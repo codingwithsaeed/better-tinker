@@ -168,22 +168,22 @@
         { token: 'delimiter.bracket', foreground: 'e5c07b' }
       ],
       colors: {
-        'editor.background': '#0b0c10',
-        'editor.foreground': '#f0f4f8',
-        'editor.lineHighlightBackground': '#14171f',
+        'editor.background': '#0b0d11',
+        'editor.foreground': '#f3f6fa',
+        'editor.lineHighlightBackground': '#141821',
         'editor.lineHighlightBorder': '#00000000',
-        'editorLineNumber.foreground': '#4f5766',
-        'editorLineNumber.activeForeground': '#f0f4f8',
-        'editorGutter.background': '#08090c',
-        'editorCursor.foreground': '#528bff',
-        'editor.selectionBackground': '#264f78aa',
-        'editor.inactiveSelectionBackground': '#264f7855',
-        'editorBracketMatch.background': '#528bff33',
-        'editorBracketMatch.border': '#528bffbb',
-        'editorWidget.background': '#111318',
-        'editorWidget.border': '#323846',
-        'input.background': '#08090c',
-        'input.border': '#323846'
+        'editorLineNumber.foreground': '#525a68',
+        'editorLineNumber.activeForeground': '#f3f6fa',
+        'editorGutter.background': '#08090d',
+        'editorCursor.foreground': '#61afef',
+        'editor.selectionBackground': '#61afef4d',
+        'editor.inactiveSelectionBackground': '#61afef26',
+        'editorBracketMatch.background': '#61afef33',
+        'editorBracketMatch.border': '#61afefbb',
+        'editorWidget.background': '#11141a',
+        'editorWidget.border': '#333a48',
+        'input.background': '#08090d',
+        'input.border': '#333a48'
       }
     });
 
@@ -206,19 +206,19 @@
         { token: 'delimiter.bracket', foreground: 'c18401' }
       ],
       colors: {
-        'editor.background': '#fafafa',
-        'editor.foreground': '#23252c',
+        'editor.background': '#fdfdfe',
+        'editor.foreground': '#1d2129',
         'editor.lineHighlightBackground': '#eceef2',
         'editor.lineHighlightBorder': '#00000000',
-        'editorLineNumber.foreground': '#7a7f8e',
-        'editorLineNumber.activeForeground': '#23252c',
-        'editorGutter.background': '#f0f1f4',
+        'editorLineNumber.foreground': '#7c8492',
+        'editorLineNumber.activeForeground': '#1d2129',
+        'editorGutter.background': '#f2f4f7',
         'editorCursor.foreground': '#4078f2',
         'editor.selectionBackground': '#4078f233',
         'editorBracketMatch.background': '#4078f224',
         'editorBracketMatch.border': '#4078f288',
         'editorWidget.background': '#ffffff',
-        'editorWidget.border': '#b4bac7'
+        'editorWidget.border': '#b6bcc9'
       }
     });
   }

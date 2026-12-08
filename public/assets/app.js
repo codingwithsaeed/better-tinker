@@ -1092,7 +1092,7 @@
 
   function renderTabs() {
     els.scratchTabs.innerHTML = state.tabs.map((tab) => `
-      <div class="tab-item ${tab.id === state.activeTabId ? 'active' : ''}" data-id="${escapeHtml(tab.id)}" title="${escapeHtml(tab.title)} (Double-click to rename)">
+      <div class="tab-item ${tab.id === state.activeTabId ? 'active' : ''}" data-id="${escapeHtml(tab.id)}" role="tab" aria-selected="${tab.id === state.activeTabId}" title="${escapeHtml(tab.title)} (Double-click to rename)">
         <span class="tab-title">${escapeHtml(tab.title)}</span>
         ${state.tabs.length > 1 ? `<span class="tab-close" data-close="${escapeHtml(tab.id)}">×</span>` : ''}
       </div>
@@ -2188,7 +2188,10 @@
     document.querySelectorAll('.out-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         const panel = btn.dataset.panel;
-        document.querySelectorAll('.out-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.out-tab').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-selected', String(b === btn));
+        });
         document.querySelectorAll('.insp-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${panel}`));
       });
     });
