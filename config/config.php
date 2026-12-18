@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 return [
     'app_name' => 'Better Tinker',
-    'version' => '1.0.0',
+    'version' => '1.1.0',
     'host' => getenv('BETTER_TINKER_HOST') ?: '127.0.0.1',
     'port' => (int) (getenv('BETTER_TINKER_PORT') ?: 4040),
     // Optional fixed access token; when empty and the bind is not loopback a

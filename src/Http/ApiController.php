@@ -169,7 +169,7 @@ final class ApiController
             ],
             'app' => [
                 'name' => $this->config['app_name'] ?? 'Better Tinker',
-                'version' => $this->config['version'] ?? '1.0.0',
+                'version' => $this->config['version'] ?? '1.1.0',
                 'server_php' => PHP_VERSION,
                 'running_in_docker' => is_file('/.dockerenv'),
             ],
