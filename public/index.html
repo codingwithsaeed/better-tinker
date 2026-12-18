@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#050608" />
   <meta name="description" content="Zero-dependency interactive PHP &amp; Laravel scratchpad studio for local and Docker environments." />
   <title>Better Tinker</title>
-  <link rel="stylesheet" href="/assets/style.css?v=9.3" />
+  <link rel="stylesheet" href="/assets/style.css?v=9.5" />
 </head>
 <body>
   <div id="app" class="studio-shell">
@@ -337,8 +337,16 @@
         </div>
 
         <div id="sectionPhpBin" class="field-block">
-          <label class="field-label" for="phpBinarySelect">Local PHP Binary</label>
-          <select id="phpBinarySelect" class="field-select"></select>
+          <label id="phpBinaryLabel" class="field-label" for="phpBinaryTrigger">Local PHP Binary</label>
+          <div class="select-wrap">
+            <select id="phpBinarySelect" class="field-select-native" tabindex="-1" aria-hidden="true"></select>
+            <button id="phpBinaryTrigger" class="field-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="phpBinaryMenu" aria-labelledby="phpBinaryLabel phpBinaryTriggerText">
+              <span id="phpBinaryTriggerText" class="field-select-text">System PHP (default)</span>
+              <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div id="sectionPlayground" class="field-block" style="display:none;">
@@ -380,10 +388,18 @@
 
         <div id="sectionDocker" class="field-block" style="display:none;">
           <div class="label-split">
-            <label class="field-label" for="dockerContainerSelect">Running Docker Container</label>
+            <label id="dockerContainerLabel" class="field-label" for="dockerContainerTrigger">Running Docker Container</label>
             <button id="btnRefreshContainers" class="btn-ghost-sm" type="button">↻ Refresh</button>
           </div>
-          <select id="dockerContainerSelect" class="field-select"></select>
+          <div class="select-wrap">
+            <select id="dockerContainerSelect" class="field-select-native" tabindex="-1" aria-hidden="true"></select>
+            <button id="dockerContainerTrigger" class="field-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="dockerContainerMenu" aria-labelledby="dockerContainerLabel dockerContainerTriggerText">
+              <span id="dockerContainerTriggerText" class="field-select-text">Select a container</span>
+              <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
 
           <label class="field-label" for="dockerWorkdirInput" style="margin-top:8px;">Working Directory Inside Container</label>
           <input id="dockerWorkdirInput" class="field-input mono-input" type="text" placeholder="/var/www/html" spellcheck="false" />
@@ -401,7 +417,12 @@
     <div class="modal compact island">
       <div class="modal-head">
         <h3 id="snippetModalTitle" class="modal-title">Save Snippet</h3>
-        <button id="btnCloseSnippetModal" class="icon-btn small" type="button" aria-label="Close save snippet modal">✕</button>
+        <button id="btnCloseSnippetModal" class="icon-btn small" type="button" aria-label="Close save snippet modal">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
       <div class="modal-body">
         <label class="field-label" for="snippetTitleInput">Snippet Title</label>
@@ -413,13 +434,15 @@
     </div>
   </div>
 
+  <div id="phpBinaryMenu" class="field-select-menu" role="listbox" aria-labelledby="phpBinaryLabel" hidden></div>
+  <div id="dockerContainerMenu" class="field-select-menu" role="listbox" aria-labelledby="dockerContainerLabel" hidden></div>
   <div id="toast" class="toast" style="display:none;" role="status" aria-live="polite"></div>
 
-  <script src="/assets/vendor/monaco/vs/loader.js?v=9.3"></script>
-  <script src="/assets/monaco-setup.js?v=9.3"></script>
-  <script src="/assets/snippets.js?v=9.3"></script>
-  <script src="/assets/autocomplete.js?v=9.3"></script>
-  <script src="/assets/output.js?v=9.3"></script>
-  <script src="/assets/app.js?v=9.3"></script>
+  <script src="/assets/vendor/monaco/vs/loader.js?v=9.5"></script>
+  <script src="/assets/monaco-setup.js?v=9.5"></script>
+  <script src="/assets/snippets.js?v=9.5"></script>
+  <script src="/assets/autocomplete.js?v=9.5"></script>
+  <script src="/assets/output.js?v=9.5"></script>
+  <script src="/assets/app.js?v=9.5"></script>
 </body>
 </html>

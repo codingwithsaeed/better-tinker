@@ -178,6 +178,9 @@
     sectionLocalFolder: $('sectionLocalFolder'),
     sectionDocker: $('sectionDocker'),
     phpBinarySelect: $('phpBinarySelect'),
+    phpBinaryTrigger: $('phpBinaryTrigger'),
+    phpBinaryTriggerText: $('phpBinaryTriggerText'),
+    phpBinaryMenu: $('phpBinaryMenu'),
     manualPathInput: $('manualPathInput'),
     btnGoPath: $('btnGoPath'),
     folderShortcuts: $('folderShortcuts'),
@@ -188,6 +191,9 @@
     btnSelectCurrentDir: $('btnSelectCurrentDir'),
     browserDirList: $('browserDirList'),
     dockerContainerSelect: $('dockerContainerSelect'),
+    dockerContainerTrigger: $('dockerContainerTrigger'),
+    dockerContainerTriggerText: $('dockerContainerTriggerText'),
+    dockerContainerMenu: $('dockerContainerMenu'),
     dockerWorkdirInput: $('dockerWorkdirInput'),
     btnRefreshContainers: $('btnRefreshContainers'),
     btnApplyDocker: $('btnApplyDocker'),
@@ -199,6 +205,231 @@
   };
 
   const output = window.BetterTinkerOutput.createRenderer({ els, escapeHtml, shortClass, jumpToEditorLine, showToast });
+
+  const customSelects = [];
+  let customSelectGlobalListenersBound = false;
+
+  function closeOpenCustomSelects(restoreFocus = false, except = null) {
+    let closedAny = false;
+    for (const instance of customSelects) {
+      if (instance === except) continue;
+      if (instance.isOpen()) {
+        instance.close(restoreFocus);
+        closedAny = true;
+      }
+    }
+    return closedAny;
+  }
+
+  function bindCustomSelectGlobalListeners() {
+    if (customSelectGlobalListenersBound) return;
+    customSelectGlobalListenersBound = true;
+
+    document.addEventListener('pointerdown', (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) {
+        closeOpenCustomSelects(false);
+        return;
+      }
+      for (const instance of customSelects) {
+        if (!instance.isOpen()) continue;
+        if (!instance.containsTarget(target)) {
+          instance.close(false);
+        }
+      }
+    });
+
+    window.addEventListener('resize', () => closeOpenCustomSelects(false));
+    const modalBody = els.envModal ? els.envModal.querySelector('.modal-body') : null;
+    if (modalBody) {
+      modalBody.addEventListener('scroll', () => closeOpenCustomSelects(false), { passive: true });
+    }
+  }
+
+  /**
+   * Accessible Islands listbox backed by a canonical native <select> element.
+   */
+  function createCustomSelect({ selectEl, triggerEl, textEl, menuEl, placeholder = 'Select option' }) {
+    if (!selectEl || !triggerEl || !textEl || !menuEl) {
+      return { sync() {}, open() {}, close() {}, isOpen: () => false, containsTarget: () => false };
+    }
+
+    bindCustomSelectGlobalListeners();
+
+    const checkSvg = '<svg class="field-select-option-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+    let activeIndex = -1;
+    let optionButtons = [];
+
+    const isOpen = () => !menuEl.hidden;
+
+    const highlightIndex = (idx) => {
+      if (!optionButtons.length) {
+        activeIndex = -1;
+        return;
+      }
+      const clamped = ((idx % optionButtons.length) + optionButtons.length) % optionButtons.length;
+      activeIndex = clamped;
+      optionButtons.forEach((btn, i) => {
+        btn.classList.toggle('is-active', i === clamped);
+      });
+      optionButtons[clamped].scrollIntoView({ block: 'nearest' });
+    };
+
+    const sync = () => {
+      const options = Array.from(selectEl.options);
+      const selectedIdx = selectEl.selectedIndex >= 0 ? selectEl.selectedIndex : (options.length ? 0 : -1);
+      const selectedOpt = selectedIdx >= 0 ? options[selectedIdx] : null;
+      const label = selectedOpt ? selectedOpt.textContent : placeholder;
+      textEl.textContent = label;
+      triggerEl.title = label;
+
+      menuEl.innerHTML = options.map((opt, idx) => {
+        const selected = idx === selectedIdx;
+        const text = opt.textContent || '';
+        return `
+          <button class="field-select-option${selected ? ' is-selected' : ''}" type="button" role="option" aria-selected="${selected ? 'true' : 'false'}" data-value="${escapeHtml(opt.value)}" data-index="${idx}" title="${escapeHtml(text)}">
+            <span class="field-select-option-label">${escapeHtml(text)}</span>
+            ${checkSvg}
+          </button>
+        `;
+      }).join('');
+
+      optionButtons = Array.from(menuEl.querySelectorAll('.field-select-option'));
+      optionButtons.forEach((btn, idx) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectIndex(idx);
+        });
+      });
+    };
+
+    const positionMenu = () => {
+      const rect = triggerEl.getBoundingClientRect();
+      const viewportH = window.innerHeight || document.documentElement.clientHeight;
+      const spaceBelow = viewportH - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const width = Math.max(180, Math.round(rect.width));
+
+      menuEl.style.width = `${width}px`;
+      menuEl.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+
+      const flipAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
+      const maxH = Math.max(80, Math.min(240, flipAbove ? spaceAbove : spaceBelow));
+      menuEl.style.maxHeight = `${Math.round(maxH)}px`;
+
+      if (flipAbove) {
+        const actualH = Math.min(menuEl.scrollHeight || maxH, maxH);
+        menuEl.style.top = `${Math.max(8, Math.round(rect.top - actualH - 6))}px`;
+      } else {
+        menuEl.style.top = `${Math.round(rect.bottom + 6)}px`;
+      }
+    };
+
+    const close = (restoreFocus = false) => {
+      if (!isOpen()) return;
+      menuEl.hidden = true;
+      triggerEl.setAttribute('aria-expanded', 'false');
+      activeIndex = -1;
+      optionButtons.forEach((btn) => btn.classList.remove('is-active'));
+      if (restoreFocus) triggerEl.focus();
+    };
+
+    const open = () => {
+      sync();
+      closeOpenCustomSelects(false, instance);
+      if (!optionButtons.length) return;
+      menuEl.hidden = false;
+      triggerEl.setAttribute('aria-expanded', 'true');
+      positionMenu();
+      const selectedIdx = Math.max(0, selectEl.selectedIndex);
+      highlightIndex(selectedIdx);
+    };
+
+    const selectIndex = (idx) => {
+      if (idx < 0 || idx >= selectEl.options.length) return;
+      const changed = selectEl.selectedIndex !== idx;
+      selectEl.selectedIndex = idx;
+      sync();
+      close(true);
+      if (changed) {
+        selectEl.dispatchEvent(new Event('change'));
+      }
+    };
+
+    triggerEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isOpen()) {
+        close(false);
+      } else {
+        open();
+      }
+    });
+
+    triggerEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        close(false);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen()) {
+          open();
+        } else {
+          highlightIndex(activeIndex + 1);
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!isOpen()) {
+          open();
+        } else {
+          highlightIndex(activeIndex - 1);
+        }
+        return;
+      }
+      if (e.key === 'Home' && isOpen()) {
+        e.preventDefault();
+        highlightIndex(0);
+        return;
+      }
+      if (e.key === 'End' && isOpen()) {
+        e.preventDefault();
+        highlightIndex(optionButtons.length - 1);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (isOpen()) {
+          if (activeIndex >= 0) selectIndex(activeIndex);
+        } else {
+          open();
+        }
+      }
+    });
+
+    const containsTarget = (node) => triggerEl.contains(node) || menuEl.contains(node);
+    const instance = { sync, open, close, isOpen, containsTarget };
+    customSelects.push(instance);
+    sync();
+    return instance;
+  }
+
+  const phpBinarySelectUI = createCustomSelect({
+    selectEl: els.phpBinarySelect,
+    triggerEl: els.phpBinaryTrigger,
+    textEl: els.phpBinaryTriggerText,
+    menuEl: els.phpBinaryMenu,
+    placeholder: 'System PHP (default)'
+  });
+
+  const dockerContainerSelectUI = createCustomSelect({
+    selectEl: els.dockerContainerSelect,
+    triggerEl: els.dockerContainerTrigger,
+    textEl: els.dockerContainerTriggerText,
+    menuEl: els.dockerContainerMenu,
+    placeholder: 'Select a container'
+  });
 
   async function api(path, method = 'GET', body = null, signal = null, keepalive = false) {
     const opts = {
@@ -1921,6 +2152,7 @@
   }
 
   function setEnvModalMode(mode) {
+    closeOpenCustomSelects(false);
     state.envModalMode = mode;
     els.segModePlayground.classList.toggle('active', mode === 'playground');
     els.segModeLocal.classList.toggle('active', mode === 'local');
@@ -2017,6 +2249,7 @@
     if (state.preferences.dockerContainer) {
       els.dockerContainerSelect.value = state.preferences.dockerContainer;
     }
+    dockerContainerSelectUI.sync();
   }
 
   // ---------------------------------------------------------------------------
@@ -2241,6 +2474,9 @@
         const visible = modal.style.display !== 'none';
         if (visible === wasVisible) return;
         wasVisible = visible;
+        if (!visible && modal === els.envModal) {
+          closeOpenCustomSelects(false);
+        }
         const anyModalVisible = [els.paletteModal, els.envModal, els.snippetModal]
           .some((m) => m && m.style.display !== 'none');
         if (!visible && !anyModalVisible && lastFocusedOutsideModal && document.contains(lastFocusedOutsideModal)) {
@@ -2258,6 +2494,11 @@
         .filter((modal) => modal && modal.style.display !== 'none')
         .pop();
       if (!openModal) return;
+
+      if (e.key === 'Escape' && closeOpenCustomSelects(true)) {
+        e.preventDefault();
+        return;
+      }
 
       if (e.key === 'Escape' && openModal !== els.paletteModal) {
         e.preventDefault();
@@ -2851,6 +3092,7 @@
         state.preferences.phpBinary = '';
         els.phpBinarySelect.value = '';
       }
+      phpBinarySelectUI.sync();
 
       els.dockerWorkdirInput.value = state.preferences.dockerWorkdir || '/var/www/html';
 
