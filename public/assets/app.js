@@ -121,6 +121,7 @@
     fontSizeLabel: $('fontSizeLabel'),
     scratchTabs: $('scratchTabs'),
     btnAddTab: $('btnAddTab'),
+    btnOpenAboutModal: $('btnOpenAboutModal'),
     btnOpenEnvModal: $('btnOpenEnvModal'),
     envDot: $('envDot'),
     envLabel: $('envLabel'),
@@ -202,6 +203,12 @@
     btnCloseSnippetModal: $('btnCloseSnippetModal'),
     snippetTitleInput: $('snippetTitleInput'),
     btnConfirmSaveSnippet: $('btnConfirmSaveSnippet'),
+    aboutModal: $('aboutModal'),
+    btnCloseAboutModal: $('btnCloseAboutModal'),
+    btnAboutDone: $('btnAboutDone'),
+    aboutVersion: $('aboutVersion'),
+    aboutPhpVersion: $('aboutPhpVersion'),
+    aboutRuntimeMode: $('aboutRuntimeMode'),
     toast: $('toast')
   };
 
@@ -1107,7 +1114,8 @@
       { title: 'Save Current Code as Snippet', sub: 'Snippets', run: () => els.btnSaveSnippet.click() },
       { title: 'Open Snippets & Execution History', sub: 'Library', run: () => els.btnLibraryToggle.click() },
       { title: 'Refresh Project Models & IntelliSense', sub: 'Laravel', run: () => introspectTarget(true, true) },
-      { title: 'Clear Output Panel', sub: 'Output', run: () => clearOutput() }
+      { title: 'Clear Output Panel', sub: 'Output', run: () => clearOutput() },
+      { title: 'About Better Tinker', sub: 'Info', run: () => openAboutModal() }
     ];
 
     for (const r of (window.BETTER_TINKER_RECIPES || [])) {
@@ -2255,6 +2263,17 @@
     return true;
   }
 
+  function openAboutModal() {
+    if (!els.aboutModal) return;
+    els.aboutModal.style.display = 'flex';
+    (els.btnCloseAboutModal || els.btnAboutDone)?.focus();
+  }
+
+  function closeAboutModal() {
+    if (!els.aboutModal) return;
+    els.aboutModal.style.display = 'none';
+  }
+
   async function applyLocalProject(path) {
     state.preferences.driver = 'local';
     state.preferences.projectPath = path;
@@ -2472,7 +2491,11 @@
         e.preventDefault();
         executeSelectedCode();
       } else if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
-        if (els.envModal.style.display !== 'none' || els.snippetModal.style.display !== 'none') return;
+        if (
+          els.envModal.style.display !== 'none'
+          || els.snippetModal.style.display !== 'none'
+          || (els.aboutModal && els.aboutModal.style.display !== 'none')
+        ) return;
         e.preventDefault();
         if (els.paletteModal.style.display !== 'none') closePalette();
         else openPalette();
@@ -2484,6 +2507,7 @@
         && els.paletteModal.style.display === 'none'
         && els.envModal.style.display === 'none'
         && els.snippetModal.style.display === 'none'
+        && (!els.aboutModal || els.aboutModal.style.display === 'none')
         && els.libraryDrawer.style.display !== 'none'
       ) {
         e.preventDefault();
@@ -2502,7 +2526,7 @@
       }
     });
 
-    for (const modal of [els.paletteModal, els.envModal, els.snippetModal]) {
+    for (const modal of [els.paletteModal, els.envModal, els.snippetModal, els.aboutModal]) {
       if (!modal) continue;
       let wasVisible = modal.style.display !== 'none';
       new MutationObserver(() => {
@@ -2512,7 +2536,7 @@
         if (!visible && modal === els.envModal) {
           closeOpenCustomSelects(false);
         }
-        const anyModalVisible = [els.paletteModal, els.envModal, els.snippetModal]
+        const anyModalVisible = [els.paletteModal, els.envModal, els.snippetModal, els.aboutModal]
           .some((m) => m && m.style.display !== 'none');
         if (!visible && !anyModalVisible && lastFocusedOutsideModal && document.contains(lastFocusedOutsideModal)) {
           if (lastFocusedOutsideModal === els.codeInput || (els.monacoContainer && els.monacoContainer.contains(lastFocusedOutsideModal))) {
@@ -2525,7 +2549,7 @@
     }
 
     window.addEventListener('keydown', (e) => {
-      const openModal = [els.paletteModal, els.envModal, els.snippetModal]
+      const openModal = [els.paletteModal, els.envModal, els.snippetModal, els.aboutModal]
         .filter((modal) => modal && modal.style.display !== 'none')
         .pop();
       if (!openModal) return;
@@ -2838,6 +2862,14 @@
       }
     });
 
+    // About Modal
+    els.btnOpenAboutModal?.addEventListener('click', openAboutModal);
+    els.btnCloseAboutModal?.addEventListener('click', closeAboutModal);
+    els.btnAboutDone?.addEventListener('click', closeAboutModal);
+    els.aboutModal?.addEventListener('click', (e) => {
+      if (e.target === els.aboutModal) closeAboutModal();
+    });
+
     // Environment Modal
     els.btnOpenEnvModal.addEventListener('click', openEnvModal);
     els.btnCloseEnvModal.addEventListener('click', () => (els.envModal.style.display = 'none'));
@@ -3089,6 +3121,10 @@
       if (!res || res.ok === false) {
         throw new Error((res && res.error) || 'The server did not return application status.');
       }
+
+      if (els.aboutVersion && res.app?.version) els.aboutVersion.textContent = 'v' + res.app.version;
+      if (els.aboutPhpVersion && res.app?.server_php) els.aboutPhpVersion.textContent = 'PHP ' + res.app.server_php;
+      if (els.aboutRuntimeMode) els.aboutRuntimeMode.textContent = res.app?.running_in_docker ? 'Docker Container' : 'Local Server';
 
       state.phpBinaries = res.php_binaries || [];
       state.phpSymbols = { functions: [], classes: [], constants: [] };
