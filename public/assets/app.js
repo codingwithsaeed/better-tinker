@@ -2499,7 +2499,21 @@
 
     els.modelSearchInput.addEventListener('input', debounce(renderModelsPanel, 120));
 
-    // Split Resizer
+    // Split Resizer (respects both manual vertical split and responsive <=760px stack)
+    const narrowWorkspaceMedia = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 760px)')
+      : null;
+    const isStackedSplit = () => state.preferences.splitDirection === 'vertical'
+      || Boolean(narrowWorkspaceMedia && narrowWorkspaceMedia.matches);
+
+    if (narrowWorkspaceMedia && typeof narrowWorkspaceMedia.addEventListener === 'function') {
+      narrowWorkspaceMedia.addEventListener('change', () => {
+        els.editorPane.style.width = '';
+        els.editorPane.style.height = '';
+        syncCanvasDimensions();
+      });
+    }
+
     let dragging = false;
     els.splitDivider.addEventListener('mousedown', () => {
       dragging = true;
@@ -2509,10 +2523,12 @@
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
       const rect = els.workspaceSplit.getBoundingClientRect();
-      if (state.preferences.splitDirection === 'vertical') {
+      if (isStackedSplit()) {
+        if (rect.height <= 0) return;
         const pct = Math.max(20, Math.min(80, ((e.clientY - rect.top) / rect.height) * 100));
         els.editorPane.style.height = `${pct}%`;
       } else {
+        if (rect.width <= 0) return;
         const pct = Math.max(25, Math.min(75, ((e.clientX - rect.left) / rect.width) * 100));
         els.editorPane.style.width = `${pct}%`;
       }
