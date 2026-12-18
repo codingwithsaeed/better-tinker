@@ -65,6 +65,27 @@ Custom host or port:
 ./bin/better-tinker --host 127.0.0.1 --port 4040 --project /path/to/laravel-app
 ```
 
+## Configuration & Caching
+
+Environment variables (all optional):
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `BETTER_TINKER_HOST` / `BETTER_TINKER_PORT` | `127.0.0.1` / `4040` | Bind address of the dev server. |
+| `BETTER_TINKER_DEFAULT_PATH` | - | Project opened on first launch. |
+| `BETTER_TINKER_DOCKER_CONTAINER` | - | Container selected on first launch. |
+| `BETTER_TINKER_TIMEOUT` | `30` | Execution timeout in seconds. |
+| `BETTER_TINKER_STORAGE_DIR` | `storage/` | Where state and caches are written. |
+| `BETTER_TINKER_PROJECTS_ROOT` | parent of the install (local only) | "Projects" shortcut in the folder browser. |
+
+Performance caches live under `storage/cache/` and are safe to delete at any time:
+
+- PHP binary discovery and Docker probes are cached briefly; append `?refresh=1` or use the UI refresh buttons to bypass them.
+- Project introspection is cached per target fingerprint (path + file sizes/mtimes) and merges concurrent boots into one. Local projects re-introspect after code changes; Docker targets cannot be fingerprinted from the host, so their cache expires after 60 seconds (or use **Refresh Project Models & IntelliSense**).
+- `/api/symbols` and static assets are served with `ETag`/`304` revalidation; compressed assets are cached under `storage/http-cache/`.
+
+> **Security note:** Better Tinker is a local development tool with no user authentication. Binding it to a non-loopback address (`--host 0.0.0.0`) exposes code execution and your project files to everyone who can reach the port. Keep it on `127.0.0.1` unless you add your own network-level protection.
+
 ## Running with Docker
 
 ### 1. Standalone Container

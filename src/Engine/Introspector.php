@@ -80,8 +80,10 @@ final class Introspector
     }
 
     /**
-     * Stable cache key for an inspection target. For local projects it includes
-     * the newest mtime under app/ (capped scan) so edits invalidate the cache.
+     * Stable cache key for an inspection target. For local projects it is a
+     * digest over every source file (path, size, mtime), so edits, additions
+     * and deletions invalidate the cache even in projects larger than any
+     * scan cap.
      *
      * @param array{driver?: string, projectPath?: string, phpBinary?: string, dockerContainer?: string, dockerWorkdir?: string} $target
      */
@@ -91,8 +93,8 @@ final class Introspector
         if ($driver === 'docker') {
             // The container filesystem is not stat()ed from here: this key only
             // covers the target identity. Code changes inside the container are
-            // picked up when the introspection cache TTL (10 minutes) expires,
-            // or immediately when the user clicks Refresh (refresh=1).
+            // picked up when the shorter Docker cache TTL expires (60s), or
+            // immediately when the user clicks Refresh (refresh=1).
             return md5(implode('|', [
                 'docker',
                 (string) ($target['dockerContainer'] ?? ''),
@@ -104,44 +106,44 @@ final class Introspector
         $parts = ['local', $path, (string) ($target['phpBinary'] ?? '')];
 
         if ($path !== '' && is_dir($path)) {
-            $maxMtime = 0;
+            $markerStamp = '';
             foreach (['/composer.json', '/composer.lock', '/artisan', '/.env'] as $marker) {
                 $file = $path . $marker;
                 if (is_file($file)) {
-                    $maxMtime = max($maxMtime, (int) @filemtime($file));
+                    $markerStamp .= $marker . ':' . (int) @filemtime($file) . ':' . (int) @filesize($file) . ';';
                 }
             }
 
-            // app/ is the main source of models and services.
-            [$appMtime, $appCount] = self::newestMtime([$path . '/app'], ['php'], 800);
-            $maxMtime = max($maxMtime, $appMtime);
+            // app/ is the main source of models and services; src/ covers
+            // framework-agnostic PHP packages.
+            [$appDigest, $appCount] = self::scanDigest([$path . '/app', $path . '/src'], ['php']);
 
-            // Laravel wiring that can change without app/ changing: routes,
-            // config, migrations/seeders, views and lang files.
-            [$supportMtime] = self::newestMtime(
-                [$path . '/routes', $path . '/config', $path . '/database', $path . '/resources'],
-                ['php', 'blade.php', 'json', 'yaml', 'yml', 'env'],
-                1200
+            // Laravel wiring that can change without app/ changing: bootstrap,
+            // routes, config, migrations/seeders, views and lang files.
+            [$supportDigest, $supportCount] = self::scanDigest(
+                [$path . '/bootstrap', $path . '/routes', $path . '/config', $path . '/database', $path . '/resources'],
+                ['php', 'json', 'yaml', 'yml', 'env']
             );
-            $maxMtime = max($maxMtime, $supportMtime);
 
-            $parts[] = (string) $maxMtime;
-            $parts[] = (string) $appCount;
+            $parts[] = $markerStamp;
+            $parts[] = $appDigest;
+            $parts[] = $supportDigest;
+            $parts[] = (string) ($appCount + $supportCount);
         }
 
         return md5(implode('|', $parts));
     }
 
     /**
-     * Newest mtime among matching files in the given directories. Paths are
-     * sorted before the cap is applied, so the result is deterministic no
-     * matter what order the filesystem enumerates files in.
+     * Deterministic digest of every matching file (path, size, mtime). Paths
+     * are sorted first, so filesystem enumeration order never leaks in, and
+     * there is no cap: a change to any file changes the digest.
      *
      * @param array<int, string> $dirs
      * @param array<int, string> $extensions suffixes without the leading dot
-     * @return array{int, int} [max mtime, number of files considered]
+     * @return array{string, int} [digest, number of files covered]
      */
-    private static function newestMtime(array $dirs, array $extensions, int $limit): array
+    private static function scanDigest(array $dirs, array $extensions): array
     {
         $paths = [];
         foreach ($dirs as $dir) {
@@ -170,16 +172,13 @@ final class Introspector
         }
 
         sort($paths, SORT_STRING);
-        if (count($paths) > $limit) {
-            $paths = array_slice($paths, 0, $limit);
-        }
 
-        $maxMtime = 0;
+        $context = hash_init('md5');
         foreach ($paths as $filePath) {
-            $maxMtime = max($maxMtime, (int) @filemtime($filePath));
+            hash_update($context, $filePath . '|' . (int) @filesize($filePath) . '|' . (int) @filemtime($filePath) . "\n");
         }
 
-        return [$maxMtime, count($paths)];
+        return [hash_final($context), count($paths)];
     }
 
     private function buildIntrospectionScript(string $explicitCwd): string
@@ -212,9 +211,20 @@ $formatParams = static function (ReflectionMethod $m): string {
     return '(' . implode(', ', $parts) . ')';
 };
 
+// Probe the database once: a slow or unreachable DB must not be retried for
+// every model (the whole run stays bounded by the runner timeout).
+$dbOk = false;
+if ($isLaravel) {
+    try {
+        \Illuminate\Support\Facades\DB::select('select 1');
+        $dbOk = true;
+    } catch (\Throwable $_) {
+    }
+}
+
 // Collect all tables if DB Schema is reachable
 $tables = [];
-if ($isLaravel && class_exists('Illuminate\Support\Facades\Schema')) {
+if ($isLaravel && $dbOk && class_exists('Illuminate\Support\Facades\Schema')) {
     try {
         if (method_exists(\Illuminate\Support\Facades\Schema::class, 'getTableListing')) {
             $rawTables = \Illuminate\Support\Facades\Schema::getTableListing();
@@ -243,25 +253,34 @@ $enums = [];
 $projectClasses = [];
 $modelShortNames = [];
 
-$appDir = $cwd . '/app';
-$phpFiles = [];
-if (is_dir($appDir)) {
-    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($appDir, FilesystemIterator::SKIP_DOTS));
-    foreach ($it as $file) {
-        if ($file->isFile() && $file->getExtension() === 'php') {
-            $phpFiles[] = $file->getPathname();
-            if (count($phpFiles) >= 350) {
-                break;
+// Scan app/ (Laravel) and src/ (plain PHP packages). Collect first, sort, then
+// cap: a capped iterator would include a filesystem-order-dependent subset.
+$scanLimit = 800;
+$candidates = [];
+foreach ([$cwd . '/app', $cwd . '/src'] as $sourceDir) {
+    if (!is_dir($sourceDir)) {
+        continue;
+    }
+    try {
+        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sourceDir, FilesystemIterator::SKIP_DOTS));
+        foreach ($it as $file) {
+            if ($file->isFile() && $file->getExtension() === 'php') {
+                $candidates[] = $file->getPathname();
             }
         }
+    } catch (\Throwable $_) {
     }
 }
+sort($candidates, SORT_STRING);
+$phpFiles = array_slice($candidates, 0, $scanLimit);
 
 // Extract FQCN safely from file header without blindly executing broken files
 $discoveredClasses = [];
 foreach ($phpFiles as $filePath) {
-    $src = @file_get_contents($filePath, false, null, 0, 4096);
-    if ($src === false) {
+    // Read the whole file: a long license/docblock header must not hide the
+    // namespace or class declaration.
+    $src = @file_get_contents($filePath);
+    if ($src === false || strlen($src) > 2000000) {
         continue;
     }
     $ns = '';
@@ -316,8 +335,9 @@ foreach ($discoveredClasses as $entry) {
         continue;
     }
 
-    // 2. Eloquent Models
-    if ($ref->isSubclassOf('Illuminate\Database\Eloquent\Model')) {
+    // 2. Eloquent Models (the parent class only exists in Laravel projects;
+    // isSubclassOf() throws when it is not loaded)
+    if (class_exists('Illuminate\Database\Eloquent\Model') && $ref->isSubclassOf('Illuminate\Database\Eloquent\Model')) {
         $table = null;
         $fillable = [];
         $casts = [];
@@ -345,7 +365,7 @@ foreach ($discoveredClasses as $entry) {
         } catch (\Throwable $_) {
         }
 
-        if ($isLaravel && $table && class_exists('Illuminate\Support\Facades\Schema')) {
+        if ($isLaravel && $dbOk && $table && class_exists('Illuminate\Support\Facades\Schema')) {
             try {
                 if (method_exists(\Illuminate\Support\Facades\Schema::class, 'getColumns')) {
                     foreach (\Illuminate\Support\Facades\Schema::getColumns($table) as $colInfo) {
@@ -595,6 +615,7 @@ if ($isLaravel) {
 return [
     'ok' => true,
     'is_laravel' => $isLaravel,
+    'db_ok' => $dbOk,
     'php_version' => PHP_VERSION,
     'laravel_version' => $isLaravel ? app()->version() : null,
     'app_name' => $isLaravel ? config('app.name') : basename($cwd),

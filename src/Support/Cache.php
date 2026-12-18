@@ -87,10 +87,55 @@ final class Cache
             return $cached;
         }
 
-        $value = $producer();
-        self::set($key, $value, $ttl);
+        // Single-flight: concurrent requests for the same expensive value wait
+        // for one producer instead of all booting the target in parallel.
+        return self::withLock($key, function () use ($key, $ttl, $producer): mixed {
+            $cached = self::get($key);
+            if ($cached !== null) {
+                return $cached;
+            }
+            $value = $producer();
+            self::set($key, $value, $ttl);
 
-        return $value;
+            return $value;
+        });
+    }
+
+    /**
+     * Run the callback while holding a per-key advisory lock.
+     *
+     * @template T
+     * @param callable():T $callback
+     * @return T
+     */
+    public static function withLock(string $key, callable $callback, float $waitSeconds = 25.0): mixed
+    {
+        $lockPath = self::path($key) . '.lock';
+        $handle = @fopen($lockPath, 'c');
+        if ($handle === false) {
+            return $callback();
+        }
+        @chmod($lockPath, 0600);
+
+        $acquired = false;
+        $deadline = microtime(true) + max(0.0, $waitSeconds);
+        try {
+            do {
+                if (@flock($handle, LOCK_EX | LOCK_NB)) {
+                    $acquired = true;
+                    break;
+                }
+                usleep(50000);
+            } while (microtime(true) < $deadline);
+
+            // Degrade to unlocked execution instead of blocking forever.
+            return $callback();
+        } finally {
+            if ($acquired) {
+                @flock($handle, LOCK_UN);
+            }
+            @fclose($handle);
+        }
     }
 
     public static function forget(string $key): void

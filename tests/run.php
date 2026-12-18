@@ -566,7 +566,7 @@ try {
     }
 
     if (!$ready) {
-        $skipped += 11;
+        $skipped += 12;
         echo "  [SKIP] PHP built-in server could not start; skipping HTTP integration tests\n";
     } else {
         $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null) use ($serverPort): array {
@@ -637,6 +637,13 @@ try {
             $patch['status'] === 200 && ($patchBody['state']['preferences']['theme'] ?? '') === 'light',
             'PATCH save persists a preference change'
         );
+
+        $intro = $http('/api/introspect', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], (string) json_encode(['driver' => 'local', 'projectPath' => $rootDir]));
+        $introBody = json_decode($intro['body'], true);
+        btAssert(
+            $intro['status'] === 200 && ($introBody['ok'] ?? false) === true && ($introBody['is_laravel'] ?? null) === false,
+            'POST /api/introspect works for a non-Laravel project'
+        );
     }
 } finally {
     if (is_resource($serverProc)) {
@@ -644,6 +651,134 @@ try {
         proc_close($serverProc);
     }
     btRemoveDir($serverStorage);
+}
+
+echo "\n19. Fingerprint Coverage Tests\n";
+$tmpBig = sys_get_temp_dir() . '/bt_test_big_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpBig . '/app/Models', 0775, true);
+    @mkdir($tmpBig . '/bootstrap', 0775, true);
+    @mkdir($tmpBig . '/src', 0775, true);
+    for ($i = 0; $i < 810; $i++) {
+        file_put_contents(sprintf('%s/app/Models/File%04d.php', $tmpBig, $i), '<?php');
+    }
+    file_put_contents($tmpBig . '/bootstrap/app.php', '<?php');
+    file_put_contents($tmpBig . '/src/Service.php', '<?php');
+    $bigTarget = ['driver' => 'local', 'projectPath' => $tmpBig];
+    $baseFp = Introspector::targetFingerprint($bigTarget);
+
+    // Rank 805 is beyond the old 800-file scan cap.
+    touch(sprintf('%s/app/Models/File%04d.php', $tmpBig, 805), time() + 60);
+    clearstatcache();
+    $afterLate = Introspector::targetFingerprint($bigTarget);
+    btAssert($afterLate !== $baseFp, 'Fingerprint sees changes beyond the scan cap');
+
+    file_put_contents($tmpBig . '/app/Models/ZZZExtra.php', '<?php');
+    clearstatcache();
+    $afterAdd = Introspector::targetFingerprint($bigTarget);
+    btAssert($afterAdd !== $afterLate, 'Fingerprint sees files added beyond the scan cap');
+
+    touch($tmpBig . '/bootstrap/app.php', time() + 120);
+    clearstatcache();
+    $afterBootstrap = Introspector::targetFingerprint($bigTarget);
+    btAssert($afterBootstrap !== $afterAdd, 'Fingerprint covers bootstrap/');
+
+    touch($tmpBig . '/src/Service.php', time() + 180);
+    clearstatcache();
+    btAssert(Introspector::targetFingerprint($bigTarget) !== $afterBootstrap, 'Fingerprint covers src/');
+} finally {
+    btRemoveDir($tmpBig);
+}
+
+echo "\n20. Cache Single-Flight Tests\n";
+$tmpFlight = sys_get_temp_dir() . '/bt_test_flight_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpFlight, 0775, true);
+    $flightCount = $tmpFlight . '/count.txt';
+    $flightWorker = <<<'PHP'
+require 'src/Support/Cache.php';
+BetterTinker\Support\Cache::useDirectory($argv[1]);
+$value = BetterTinker\Support\Cache::remember('stampede-key', 60, static function () use ($argv) {
+    file_put_contents($argv[2], 'x', FILE_APPEND | LOCK_EX);
+    usleep(300000);
+    return 'computed';
+});
+echo $value;
+PHP;
+    $flightProcs = [];
+    $flightPipes = [];
+    for ($i = 0; $i < 2; $i++) {
+        $workerPipes = [];
+        $flightProcs[$i] = proc_open([PHP_BINARY, '-r', $flightWorker, $tmpFlight, $flightCount], [1 => ['pipe', 'w']], $workerPipes, $rootDir);
+        $flightPipes[$i] = $workerPipes[1] ?? null;
+    }
+    $flightOutputs = [];
+    foreach ($flightProcs as $i => $workerProc) {
+        $flightOutputs[] = is_resource($flightPipes[$i]) ? trim((string) stream_get_contents($flightPipes[$i])) : '';
+        if (is_resource($flightPipes[$i])) {
+            fclose($flightPipes[$i]);
+        }
+        proc_close($workerProc);
+    }
+    $producerRuns = substr_count((string) @file_get_contents($flightCount), 'x');
+    btAssert($producerRuns === 1, 'Concurrent Cache::remember() runs the producer once');
+    btAssert($flightOutputs === ['computed', 'computed'], 'Both concurrent workers get the shared value');
+} finally {
+    btRemoveDir($tmpFlight);
+}
+
+echo "\n21. Introspection Source Coverage Tests\n";
+$tmpIntroProject = sys_get_temp_dir() . '/bt_test_introproj_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpIntroProject . '/src', 0775, true);
+    @mkdir($tmpIntroProject . '/vendor', 0775, true);
+    file_put_contents($tmpIntroProject . '/vendor/autoload.php', <<<'PHP'
+<?php
+spl_autoload_register(static function (string $class): void {
+    if (str_starts_with($class, 'App\\')) {
+        $file = __DIR__ . '/../src/' . str_replace('\\', '/', substr($class, 4)) . '.php';
+        if (is_file($file)) {
+            require $file;
+        }
+    }
+});
+PHP);
+    // A file header longer than the old 4096-byte read limit.
+    $longHeader = str_repeat(' * license line padding padding padding' . "\n", 150);
+    file_put_contents(
+        $tmpIntroProject . '/src/DeepService.php',
+        "<?php\n/**\n{$longHeader} */\nnamespace App;\n\nfinal class DeepService\n{\n    public function ping(): string { return 'pong'; }\n}\n"
+    );
+
+    $projIntrospector = new Introspector(new LocalRunner(20), new DockerRunner(5));
+    $projInfo = $projIntrospector->inspect(['driver' => 'local', 'projectPath' => $tmpIntroProject, 'phpBinary' => PHP_BINARY]);
+    $classNames = array_map(static fn($c) => $c['fqcn'] ?? '', $projInfo['classes'] ?? []);
+    btAssert(in_array('App\\DeepService', $classNames, true), 'Introspects classes in src/ despite a long file header');
+    btAssert(($projInfo['is_laravel'] ?? null) === false, 'Non-Laravel project does not pretend to be Laravel');
+
+    $scriptMethod = new ReflectionMethod(Introspector::class, 'buildIntrospectionScript');
+    $scriptMethod->setAccessible(true);
+    $introspectionScript = $scriptMethod->invoke($projIntrospector, '');
+    btAssert(str_contains($introspectionScript, "\$cwd . '/src'"), 'Introspection script scans src/');
+    btAssert(
+        str_contains($introspectionScript, 'select 1') && str_contains($introspectionScript, '$dbOk'),
+        'Introspection script probes the DB once and guards schema calls'
+    );
+    btAssert(str_contains($introspectionScript, 'sort($candidates, SORT_STRING)'), 'Introspection file scan is deterministic');
+
+    $tmpTtlStorage = $tmpIntroProject . '/storage';
+    $ttlController = new ApiController([
+        'storage_dir' => $tmpTtlStorage,
+        'max_history_items' => 10,
+        'default_timeout_seconds' => 10,
+    ]);
+    $ttlMethod = new ReflectionMethod(ApiController::class, 'introspectionCacheTtl');
+    $ttlMethod->setAccessible(true);
+    btAssert($ttlMethod->invoke($ttlController, ['ok' => true], 'local') === 600, 'Successful local introspection is cached 600s');
+    btAssert($ttlMethod->invoke($ttlController, ['ok' => true], 'docker') === 60, 'Successful Docker introspection is cached 60s');
+    btAssert($ttlMethod->invoke($ttlController, ['ok' => false], 'local') === 30, 'Failed introspection is cached 30s (backoff)');
+} finally {
+    btRemoveDir($tmpIntroProject);
 }
 
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";

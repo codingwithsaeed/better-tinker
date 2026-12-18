@@ -454,11 +454,21 @@ final class ApiController
         $info = $target['refresh'] ? null : Cache::get($cacheKey);
 
         if (!is_array($info)) {
-            $introspector = new Introspector($this->localRunner, $this->dockerRunner);
-            $info = $introspector->inspect($target);
-            if (!empty($info['ok'])) {
-                Cache::set($cacheKey, $info, 600);
-            }
+            $info = Cache::withLock($cacheKey, function () use ($cacheKey, $target): array {
+                // Another worker may have filled the cache while we waited.
+                if (!$target['refresh']) {
+                    $cached = Cache::get($cacheKey);
+                    if (is_array($cached)) {
+                        return $cached;
+                    }
+                }
+
+                $introspector = new Introspector($this->localRunner, $this->dockerRunner);
+                $info = $introspector->inspect($target);
+                Cache::set($cacheKey, $info, $this->introspectionCacheTtl($info, $target['driver']));
+
+                return $info;
+            });
         }
 
         $driver = $target['driver'];
@@ -491,6 +501,23 @@ final class ApiController
         }
 
         return $info;
+    }
+
+    /**
+     * Failed introspection is the slowest case (it usually means a boot or DB
+     * timeout), so cache it briefly instead of retrying on every request.
+     * Docker targets cannot be fingerprinted from here, so their cache is
+     * shorter-lived too.
+     *
+     * @param array<string, mixed> $info
+     */
+    private function introspectionCacheTtl(array $info, string $driver): int
+    {
+        if (empty($info['ok'])) {
+            return 30;
+        }
+
+        return $driver === 'docker' ? 60 : 600;
     }
 
     /**
