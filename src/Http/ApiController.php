@@ -11,6 +11,7 @@ use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
 use BetterTinker\Support\Cache;
 use BetterTinker\Support\EnvFinder;
+use BetterTinker\Support\Http;
 use BetterTinker\Support\Storage;
 
 final class ApiController
@@ -43,14 +44,16 @@ final class ApiController
     {
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: DENY');
+        header('Referrer-Policy: no-referrer');
 
         try {
             if ($method !== 'GET' && !$this->isAuthorizedRequest()) {
-                http_response_code(403);
-                echo json_encode([
+                $this->sendJson([
                     'ok' => false,
                     'error' => 'Forbidden: cross-origin or missing X-Better-Tinker header.',
-                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                ], 403);
                 return;
             }
 
@@ -62,13 +65,25 @@ final class ApiController
                     'error' => 'Invalid JSON request body: ' . $e->getMessage(),
                 ], 400);
                 return;
+            } catch (\LengthException $e) {
+                $this->sendJson([
+                    'ok' => false,
+                    'error' => $e->getMessage(),
+                ], 413);
+                return;
             }
 
             $refresh = filter_var($_GET['refresh'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
+            // Handled before the match so an unchanged symbol table can be
+            // revalidated with a cheap 304 instead of rebuilding the payload.
+            if ($method === 'GET' && $uriPath === '/api/symbols') {
+                $this->serveSymbols();
+                return;
+            }
+
             $response = match (true) {
                 $method === 'GET' && $uriPath === '/api/status' => $this->status($refresh),
-                $method === 'GET' && $uriPath === '/api/symbols' => $this->symbols(),
                 $method === 'GET' && $uriPath === '/api/containers' => $this->containers($refresh),
                 $method === 'POST' && $uriPath === '/api/fs/browse' => $this->browseFilesystem($body),
                 $method === 'POST' && $uriPath === '/api/introspect' => $this->introspect($body),
@@ -78,25 +93,17 @@ final class ApiController
                 default => $this->notFound($uriPath),
             };
 
-            // The symbol table only changes with the PHP version: allow clients
-            // to revalidate it instead of re-downloading ~200KB on every load.
-            if ($method === 'GET' && $uriPath === '/api/symbols') {
-                $etag = 'W/"' . md5((string) json_encode($response)) . '"';
-                header('Cache-Control: private, max-age=86400');
-                header('ETag: ' . $etag);
-                if (\BetterTinker\Support\Http::etagMatches((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''), $etag)) {
-                    http_response_code(304);
-                    return;
-                }
-            }
-
             $this->sendJson($response);
-        } catch (\Throwable $e) {
-            http_response_code(500);
-            echo json_encode([
+        } catch (\InvalidArgumentException $e) {
+            $this->sendJson([
                 'ok' => false,
                 'error' => $e->getMessage(),
-            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            ], 422);
+        } catch (\Throwable $e) {
+            $this->sendJson([
+                'ok' => false,
+                'error' => $e->getMessage(),
+            ], 500);
         }
     }
 
@@ -115,17 +122,23 @@ final class ApiController
             $defaultPath = '/workspace';
         }
 
-        if (empty($state['preferences']['projectPath']) && $defaultPath !== '' && is_dir($defaultPath)) {
-            $state['preferences']['projectPath'] = $defaultPath;
-            $state['preferences']['driver'] = 'local';
-            $state = $this->storage->save(['preferences' => $state['preferences']]);
-        }
+        // One-time defaults are a best-effort migration: a read-only storage
+        // directory must never break the status endpoint.
+        try {
+            if (empty($state['preferences']['projectPath']) && $defaultPath !== '' && is_dir($defaultPath)) {
+                $state['preferences']['projectPath'] = $defaultPath;
+                $state['preferences']['driver'] = 'local';
+                $state = $this->storage->save(['preferences' => $state['preferences']]);
+            }
 
-        $defaultContainer = (string) ($this->config['default_docker_container'] ?? '');
-        if (empty($state['preferences']['dockerContainer']) && $defaultContainer !== '') {
-            $state['preferences']['dockerContainer'] = $defaultContainer;
-            $state['preferences']['driver'] = 'docker';
-            $state = $this->storage->save(['preferences' => $state['preferences']]);
+            $defaultContainer = (string) ($this->config['default_docker_container'] ?? '');
+            if (empty($state['preferences']['dockerContainer']) && $defaultContainer !== '') {
+                $state['preferences']['dockerContainer'] = $defaultContainer;
+                $state['preferences']['driver'] = 'docker';
+                $state = $this->storage->save(['preferences' => $state['preferences']]);
+            }
+        } catch (\RuntimeException $e) {
+            // Keep serving the in-memory state.
         }
 
         return [
@@ -146,6 +159,46 @@ final class ApiController
     }
 
     /**
+     * Serve the symbol table with a content-derived validator. The ETag is
+     * computed from the cached payload's file stamp (not from the generated
+     * response), so a revalidating client gets a 304 without the full work.
+     */
+    private function serveSymbols(): void
+    {
+        $etag = $this->symbolsEtag();
+        header('Cache-Control: private, no-cache');
+        header('Vary: Accept-Encoding');
+        header('ETag: ' . $etag);
+
+        if (Http::etagMatches((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''), $etag)) {
+            http_response_code(304);
+            return;
+        }
+
+        $response = $this->symbols();
+        // The first request may have just written the symbol cache: send the
+        // now-stable validator so the next request can actually revalidate.
+        $freshEtag = $this->symbolsEtag();
+        if ($freshEtag !== $etag) {
+            header('ETag: ' . $freshEtag, true);
+        }
+
+        $this->sendJson($response);
+    }
+
+    private function symbolsEtag(): string
+    {
+        $cacheFile = $this->phpSymbolsCacheFile();
+        $stamp = is_file($cacheFile)
+            ? ((int) @filemtime($cacheFile) . '-' . (int) @filesize($cacheFile))
+            : 'cold';
+        $extensions = get_loaded_extensions();
+        sort($extensions);
+
+        return 'W/"symbols-' . md5(PHP_VERSION . '|' . implode(',', $extensions) . '|' . $stamp) . '"';
+    }
+
+    /**
      * IntelliSense symbol tables served lazily (they are ~200KB and rarely change).
      *
      * @return array<string, mixed>
@@ -158,6 +211,11 @@ final class ApiController
         ];
     }
 
+    private function phpSymbolsCacheFile(): string
+    {
+        return rtrim((string) $this->config['storage_dir'], '/') . '/php_symbols_' . PHP_VERSION . '.json';
+    }
+
     /**
      * Reflect built-in PHP functions, classes, and core constants for IntelliSense.
      * Cached per PHP version in storage/.
@@ -166,7 +224,7 @@ final class ApiController
      */
     private function getPhpBuiltinSymbols(): array
     {
-        $cacheFile = rtrim((string) $this->config['storage_dir'], '/') . '/php_symbols_' . PHP_VERSION . '.json';
+        $cacheFile = $this->phpSymbolsCacheFile();
         if (is_file($cacheFile)) {
             $cached = json_decode((string) @file_get_contents($cacheFile), true);
             if (is_array($cached) && !empty($cached['functions'])) {
@@ -248,11 +306,13 @@ final class ApiController
         if ($json !== false) {
             $cacheDir = dirname($cacheFile);
             if (!is_dir($cacheDir)) {
-                @mkdir($cacheDir, 0775, true);
+                @mkdir($cacheDir, 0700, true);
             }
             $tmpFile = $cacheFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
             if (@file_put_contents($tmpFile, $json, LOCK_EX) !== strlen($json) || !@rename($tmpFile, $cacheFile)) {
                 @unlink($tmpFile);
+            } else {
+                @chmod($cacheFile, 0600);
             }
         }
 
@@ -278,7 +338,7 @@ final class ApiController
      */
     private function browseFilesystem(array $body): array
     {
-        $requested = trim((string) ($body['path'] ?? ''));
+        $requested = $this->stringField($body, 'path');
         if ($requested === '') {
             $defaultPath = (string) ($this->config['default_project_path'] ?? '');
             if ($defaultPath !== '' && is_dir($defaultPath)) {
@@ -344,9 +404,16 @@ final class ApiController
 
         $shortcuts = [];
         $home = getenv('HOME') ?: '';
+        // The install directory's parent is only meaningful for a local
+        // checkout; inside the container it resolves to /opt. Make it
+        // explicit and configurable instead of guessing.
+        $projectsRoot = (string) ($this->config['projects_root'] ?? '');
+        if ($projectsRoot === '' && !is_file('/.dockerenv')) {
+            $projectsRoot = dirname(__DIR__, 3);
+        }
         foreach ([
             ['label' => 'Workspace', 'path' => '/workspace'],
-            ['label' => 'Projects', 'path' => dirname(__DIR__, 3)],
+            ['label' => 'Projects', 'path' => $projectsRoot],
             ['label' => 'Home', 'path' => $home],
             ['label' => 'Herd', 'path' => $home !== '' ? ($home . '/Herd') : ''],
             ['label' => 'Sites', 'path' => $home !== '' ? ($home . '/Sites') : ''],
@@ -372,42 +439,55 @@ final class ApiController
      */
     private function introspect(array $body): array
     {
+        $target = [
+            'driver' => $this->driverField($body),
+            'projectPath' => $this->stringField($body, 'projectPath'),
+            'phpBinary' => $this->stringField($body, 'phpBinary'),
+            'dockerContainer' => $this->stringField($body, 'dockerContainer'),
+            'dockerWorkdir' => $this->stringField($body, 'dockerWorkdir'),
+            'refresh' => $this->boolField($body, 'refresh'),
+        ];
+
         // Booting the target Laravel app is expensive; cache by target fingerprint
         // (project path + file mtimes) and let the UI force a refresh explicitly.
-        $cacheKey = 'introspection-' . Introspector::targetFingerprint($body);
-        $info = empty($body['refresh']) ? Cache::get($cacheKey) : null;
+        $cacheKey = 'introspection-' . Introspector::targetFingerprint($target);
+        $info = $target['refresh'] ? null : Cache::get($cacheKey);
 
         if (!is_array($info)) {
             $introspector = new Introspector($this->localRunner, $this->dockerRunner);
-            $info = $introspector->inspect($body);
+            $info = $introspector->inspect($target);
             if (!empty($info['ok'])) {
                 Cache::set($cacheKey, $info, 600);
             }
         }
 
-        $driver = (string) ($body['driver'] ?? 'local');
+        $driver = $target['driver'];
         $state = $this->storage->load();
         $recent = is_array($state['recentProjects'] ?? null) ? $state['recentProjects'] : [];
 
         $key = $driver === 'docker'
-            ? ('docker:' . ($body['dockerContainer'] ?? '') . ':' . ($body['dockerWorkdir'] ?? ''))
-            : ('local:' . ($body['projectPath'] ?? ''));
+            ? ('docker:' . $target['dockerContainer'] . ':' . $target['dockerWorkdir'])
+            : ('local:' . $target['projectPath']);
 
-        if (($driver === 'local' && !empty($body['projectPath'])) || ($driver === 'docker' && !empty($body['dockerContainer']))) {
+        if (($driver === 'local' && $target['projectPath'] !== '') || ($driver === 'docker' && $target['dockerContainer'] !== '')) {
             $recent = array_values(array_filter($recent, static fn($r) => ($r['key'] ?? '') !== $key));
             array_unshift($recent, [
                 'key' => $key,
                 'driver' => $driver,
-                'projectPath' => (string) ($body['projectPath'] ?? ''),
-                'dockerContainer' => (string) ($body['dockerContainer'] ?? ''),
-                'dockerWorkdir' => (string) ($body['dockerWorkdir'] ?? ''),
+                'projectPath' => $target['projectPath'],
+                'dockerContainer' => $target['dockerContainer'],
+                'dockerWorkdir' => $target['dockerWorkdir'],
                 'label' => $driver === 'docker'
-                    ? ('Docker · ' . ($body['dockerContainer'] ?? '') . ' (' . ($body['dockerWorkdir'] ?? '/var/www/html') . ')')
-                    : (basename((string) $body['projectPath']) . ' — ' . $body['projectPath']),
+                    ? ('Docker · ' . $target['dockerContainer'] . ' (' . ($target['dockerWorkdir'] !== '' ? $target['dockerWorkdir'] : '/var/www/html') . ')')
+                    : (basename($target['projectPath']) . ' — ' . $target['projectPath']),
                 'is_laravel' => (bool) ($info['is_laravel'] ?? false),
                 'laravel_version' => $info['laravel_version'] ?? null,
             ]);
-            $this->storage->save(['recentProjects' => array_slice($recent, 0, 12)]);
+            try {
+                $this->storage->save(['recentProjects' => array_slice($recent, 0, 12)]);
+            } catch (\RuntimeException $e) {
+                // Recent projects are a convenience; introspection already succeeded.
+            }
         }
 
         return $info;
@@ -419,17 +499,28 @@ final class ApiController
      */
     private function execute(array $body): array
     {
-        $runId = is_scalar($body['runId'] ?? null) ? trim((string) $body['runId']) : null;
+        $runId = $this->stringField($body, 'runId');
+        if ($runId !== '' && preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $runId) !== 1) {
+            throw new \InvalidArgumentException('Invalid runId.');
+        }
         $runId = $runId === '' ? null : $runId;
-        $code = (string) ($body['code'] ?? '');
-        $driver = (string) ($body['driver'] ?? 'local');
-        $projectPath = trim((string) ($body['projectPath'] ?? ''));
-        $phpBinary = trim((string) ($body['phpBinary'] ?? ''));
-        $dockerContainer = trim((string) ($body['dockerContainer'] ?? ''));
-        $dockerWorkdir = trim((string) ($body['dockerWorkdir'] ?? ''));
-        $rollback = !empty($body['rollback']);
-        $recordHistory = !array_key_exists('recordHistory', $body) || !empty($body['recordHistory']);
-        $timeout = isset($body['timeout']) ? max(1, min(300, (int) $body['timeout'])) : (int) ($this->config['default_timeout_seconds'] ?? 30);
+        $code = $this->stringField($body, 'code');
+        $driver = $this->driverField($body);
+        $projectPath = $this->stringField($body, 'projectPath');
+        $phpBinary = $this->stringField($body, 'phpBinary');
+        $dockerContainer = $this->stringField($body, 'dockerContainer');
+        $dockerWorkdir = $this->stringField($body, 'dockerWorkdir');
+        $rollback = $this->boolField($body, 'rollback');
+        $recordHistory = $this->boolField($body, 'recordHistory', true);
+        if (array_key_exists('timeout', $body) && $body['timeout'] !== null) {
+            $rawTimeout = $body['timeout'];
+            if (!is_int($rawTimeout) && !(is_string($rawTimeout) && ctype_digit($rawTimeout))) {
+                throw new \InvalidArgumentException('Field "timeout" must be an integer.');
+            }
+            $timeout = max(1, min(300, (int) $rawTimeout));
+        } else {
+            $timeout = (int) ($this->config['default_timeout_seconds'] ?? 30);
+        }
 
         $transformer = new CodeTransformer();
         $transformed = $transformer->transform($code, true);
@@ -477,16 +568,20 @@ final class ApiController
         }
 
         if ($recordHistory && trim($code) !== '') {
-            $this->storage->appendHistory([
-                'id' => 'hist-' . bin2hex(random_bytes(4)),
-                'timestamp' => date('Y-m-d H:i:s'),
-                'driver' => $driver,
-                'targetLabel' => $targetLabel,
-                'ok' => (bool) ($output['ok'] ?? false),
-                'exec_ms' => $output['meta']['exec_ms'] ?? 0,
-                'query_count' => $output['meta']['query_count'] ?? 0,
-                'code' => $code,
-            ]);
+            try {
+                $this->storage->appendHistory([
+                    'id' => 'hist-' . bin2hex(random_bytes(4)),
+                    'timestamp' => date('Y-m-d H:i:s'),
+                    'driver' => $driver,
+                    'targetLabel' => $targetLabel,
+                    'ok' => (bool) ($output['ok'] ?? false),
+                    'exec_ms' => $output['meta']['exec_ms'] ?? 0,
+                    'query_count' => $output['meta']['query_count'] ?? 0,
+                    'code' => $code,
+                ]);
+            } catch (\RuntimeException $e) {
+                // History is a convenience; never discard a successful run because of it.
+            }
         }
 
         return $output;
@@ -498,10 +593,9 @@ final class ApiController
      */
     private function cancelRun(array $body): array
     {
-        $runId = is_scalar($body['runId'] ?? null) ? trim((string) $body['runId']) : '';
+        $runId = $this->stringField($body, 'runId');
         if (preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $runId) !== 1) {
-            http_response_code(422);
-            return ['ok' => false, 'error' => 'Invalid runId.'];
+            throw new \InvalidArgumentException('Invalid runId.');
         }
 
         return ['ok' => true, 'cancelled' => LocalRunner::cancel($runId)];
@@ -513,11 +607,83 @@ final class ApiController
      */
     private function saveState(array $body): array
     {
+        foreach (['tabs', 'savedSnippets', 'preferences', 'recentProjects', 'history', 'changes'] as $key) {
+            if (array_key_exists($key, $body) && !is_array($body[$key])) {
+                throw new \InvalidArgumentException(sprintf('Field "%s" must be an array.', $key));
+            }
+        }
+        if (array_key_exists('activeTabId', $body) && !is_string($body['activeTabId'])) {
+            throw new \InvalidArgumentException('Field "activeTabId" must be a string.');
+        }
+        if (array_key_exists('baseRev', $body) && !is_int($body['baseRev']) && !(is_string($body['baseRev']) && ctype_digit($body['baseRev']))) {
+            throw new \InvalidArgumentException('Field "baseRev" must be an integer.');
+        }
+
         $saved = $this->storage->save($body);
+
         return [
             'ok' => true,
             'state' => $saved,
         ];
+    }
+
+    /**
+     * Read a string field, rejecting arrays/objects instead of silently
+     * casting them to "Array" (PHP's default (string) cast behaviour).
+     *
+     * @param array<string, mixed> $body
+     */
+    private function stringField(array $body, string $key, string $default = ''): string
+    {
+        if (!array_key_exists($key, $body) || $body[$key] === null) {
+            return $default;
+        }
+
+        $value = $body[$key];
+        if (!is_string($value) && !is_int($value) && !is_float($value)) {
+            throw new \InvalidArgumentException(sprintf('Field "%s" must be a string.', $key));
+        }
+
+        return trim((string) $value);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function boolField(array $body, string $key, bool $default = false): bool
+    {
+        if (!array_key_exists($key, $body) || $body[$key] === null) {
+            return $default;
+        }
+
+        $value = $body[$key];
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_string($value)) {
+            $parsed = filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($parsed !== null) {
+                return $parsed;
+            }
+        }
+
+        throw new \InvalidArgumentException(sprintf('Field "%s" must be a boolean.', $key));
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function driverField(array $body, string $default = 'local'): string
+    {
+        $driver = $this->stringField($body, 'driver', $default);
+        if ($driver === '') {
+            $driver = $default;
+        }
+        if (!in_array($driver, ['local', 'docker'], true)) {
+            throw new \InvalidArgumentException('Field "driver" must be "local" or "docker".');
+        }
+
+        return $driver;
     }
 
     /**
@@ -562,10 +728,21 @@ final class ApiController
      */
     private function readJsonBody(): array
     {
+        // Bound the request body: the dev server has a small worker pool and
+        // no reason to buffer arbitrarily large payloads.
+        $maxBytes = (int) ($this->config['max_request_bytes'] ?? 2097152);
+        if ($maxBytes > 0 && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $maxBytes) {
+            throw new \LengthException('Request body too large.');
+        }
+
         $raw = file_get_contents('php://input');
         if ($raw === false || trim($raw) === '') {
             return [];
         }
+        if ($maxBytes > 0 && strlen($raw) > $maxBytes) {
+            throw new \LengthException('Request body too large.');
+        }
+
         $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
         if (!is_array($decoded)) {
             throw new \JsonException('Expected a JSON object.');
@@ -581,7 +758,11 @@ final class ApiController
      */
     private function sendJson(array $response, int $status = 200): void
     {
-        http_response_code($status);
+        // Only override when an explicit non-200 status is requested: handlers
+        // may already have set 404/422 and the default web status is 200.
+        if ($status !== 200) {
+            http_response_code($status);
+        }
 
         $json = json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if ($json === false) {

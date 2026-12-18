@@ -433,5 +433,218 @@ try {
     btRemoveDir($tmpIntroStorage);
 }
 
+echo "\n15. Storage Patch Merge Tests\n";
+$tmpState = sys_get_temp_dir() . '/bt_test_state_' . bin2hex(random_bytes(4));
+try {
+    $store = new Storage($tmpState, 10);
+    $initial = $store->save([
+        'tabs' => [
+            ['id' => 'tab-1', 'title' => 'A', 'code' => '<?php // a', 'updatedAt' => 1000],
+            ['id' => 'tab-2', 'title' => 'B', 'code' => '<?php // b', 'updatedAt' => 1000],
+        ],
+        'preferences' => ['theme' => 'dark', 'fontSize' => 13],
+    ]);
+    btAssert($initial['rev'] === 1, 'First save starts at rev 1');
+
+    // Two windows loaded the same snapshot and save stale edits.
+    $store->save(['changes' => [
+        'tabs' => [['id' => 'tab-1', 'title' => 'A', 'code' => '<?php // edited by one', 'updatedAt' => 2000]],
+        'preferences' => ['theme' => 'light'],
+    ]]);
+    $store->save(['changes' => [
+        'tabs' => [['id' => 'tab-2', 'title' => 'B', 'code' => '<?php // edited by two', 'updatedAt' => 2000]],
+        'preferences' => ['fontSize' => 18],
+    ]]);
+
+    $merged = $store->load();
+    $byId = [];
+    foreach ($merged['tabs'] as $tab) {
+        $byId[$tab['id']] = $tab;
+    }
+    btAssert(($byId['tab-1']['code'] ?? '') === '<?php // edited by one', 'Keeps window one tab edit');
+    btAssert(($byId['tab-2']['code'] ?? '') === '<?php // edited by two', 'Keeps window two tab edit');
+    btAssert(
+        ($merged['preferences']['theme'] ?? '') === 'light' && ($merged['preferences']['fontSize'] ?? 0) === 18,
+        'Merges preference keys from both windows'
+    );
+    btAssert($merged['rev'] === 3, 'Each save increments rev');
+
+    // A late-arriving older save must not overwrite a newer edit.
+    $store->save(['changes' => [
+        'tabs' => [['id' => 'tab-1', 'title' => 'A', 'code' => '<?php // stale', 'updatedAt' => 1500]],
+    ]]);
+    $afterStale = $store->load();
+    $staleTab = null;
+    foreach ($afterStale['tabs'] as $tab) {
+        if ($tab['id'] === 'tab-1') {
+            $staleTab = $tab;
+        }
+    }
+    btAssert(($staleTab['code'] ?? '') === '<?php // edited by one', 'Ignores a late-arriving older tab write');
+
+    $store->save(['changes' => ['tabs' => [], 'removedTabIds' => ['tab-2']]]);
+    $afterDelete = $store->load();
+    btAssert(
+        count($afterDelete['tabs']) === 1 && $afterDelete['tabs'][0]['id'] === 'tab-1',
+        'Removes a deleted tab without touching the others'
+    );
+} finally {
+    btRemoveDir($tmpState);
+}
+
+echo "\n16. Storage & Cache Permission Tests\n";
+$tmpPerm = sys_get_temp_dir() . '/bt_test_perm_' . bin2hex(random_bytes(4));
+try {
+    $store = new Storage($tmpPerm, 10);
+    $store->save(['preferences' => ['theme' => 'dark']]);
+    clearstatcache();
+    btAssert((fileperms($tmpPerm) & 0777) === 0700, 'Storage directory is 0700');
+    btAssert((fileperms($tmpPerm . '/studio_state.json') & 0777) === 0600, 'Studio state file is 0600');
+    btAssert((fileperms($tmpPerm . '/studio_state.json.lock') & 0777) === 0600, 'Lock file is 0600');
+
+    $cachePermDir = $tmpPerm . '/cache';
+    Cache::useDirectory($cachePermDir);
+    Cache::set('perm-test', ['ok' => true], 60);
+    clearstatcache();
+    $cacheFiles = glob($cachePermDir . '/perm-test-*.json') ?: [];
+    btAssert((fileperms($cachePermDir) & 0777) === 0700, 'Cache directory is 0700');
+    btAssert($cacheFiles !== [] && (fileperms($cacheFiles[0]) & 0777) === 0600, 'Cache entries are 0600');
+} finally {
+    btRemoveDir($tmpPerm);
+}
+
+echo "\n17. Storage Write Failure Tests\n";
+$tmpFail = sys_get_temp_dir() . '/bt_test_fail_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpFail . '/blocked', 0700, true);
+    // The destination cannot be replaced by rename(), and the direct-write
+    // fallback fails too because it is a directory.
+    @mkdir($tmpFail . '/blocked/studio_state.json', 0700, true);
+    $failingStore = new Storage($tmpFail . '/blocked', 10);
+    $threw = false;
+    try {
+        $failingStore->save(['preferences' => ['theme' => 'light']]);
+    } catch (\RuntimeException $e) {
+        $threw = true;
+    }
+    btAssert($threw, 'save() reports a failure when the state cannot be written');
+    btAssert(glob($tmpFail . '/blocked/*.tmp.*') === [], 'Failed writes leave no temp files behind');
+} finally {
+    btRemoveDir($tmpFail);
+}
+
+echo "\n18. HTTP Integration Tests\n";
+$serverStorage = sys_get_temp_dir() . '/bt_test_http_' . bin2hex(random_bytes(4));
+$serverPort = random_int(20000, 45000);
+$serverProc = null;
+try {
+    @mkdir($serverStorage, 0700, true);
+    $serverLog = $serverStorage . '/server.log';
+    $serverEnv = getenv();
+    $serverEnv['BETTER_TINKER_STORAGE_DIR'] = $serverStorage;
+    $serverEnv['BETTER_TINKER_HOST'] = '127.0.0.1';
+    $serverEnv['BETTER_TINKER_PORT'] = (string) $serverPort;
+    $serverProc = @proc_open(
+        [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-S', '127.0.0.1:' . $serverPort, '-t', $rootDir . '/public', $rootDir . '/router.php'],
+        [1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'a']],
+        $serverPipes,
+        $rootDir,
+        $serverEnv
+    );
+
+    $ready = false;
+    if (is_resource($serverProc)) {
+        for ($i = 0; $i < 100; $i++) {
+            $fp = @fsockopen('127.0.0.1', $serverPort, $errno, $errstr, 0.1);
+            if (is_resource($fp)) {
+                fclose($fp);
+                $ready = true;
+                break;
+            }
+            usleep(100000);
+        }
+    }
+
+    if (!$ready) {
+        $skipped += 11;
+        echo "  [SKIP] PHP built-in server could not start; skipping HTTP integration tests\n";
+    } else {
+        $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null) use ($serverPort): array {
+            $headerLines = [];
+            foreach ($headers as $name => $value) {
+                $headerLines[] = $name . ': ' . $value;
+            }
+            $context = stream_context_create(['http' => [
+                'method' => $method,
+                'header' => implode("\r\n", $headerLines),
+                'content' => $body ?? '',
+                'ignore_errors' => true,
+                'timeout' => 15,
+            ]]);
+            $http_response_header = [];
+            $raw = @file_get_contents('http://127.0.0.1:' . $serverPort . $path, false, $context);
+            $status = 0;
+            $responseHeaders = [];
+            foreach ($http_response_header ?? [] as $line) {
+                if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m) === 1) {
+                    $status = (int) $m[1];
+                    $responseHeaders = [];
+                    continue;
+                }
+                $pos = strpos($line, ':');
+                if ($pos !== false) {
+                    $responseHeaders[strtolower(substr($line, 0, $pos))] = trim(substr($line, $pos + 1));
+                }
+            }
+
+            return ['status' => $status, 'headers' => $responseHeaders, 'body' => $raw === false ? '' : $raw];
+        };
+
+        $status = $http('/api/status');
+        btAssert($status['status'] === 200, 'GET /api/status returns 200');
+        btAssert(($status['headers']['x-content-type-options'] ?? '') === 'nosniff', 'API responses set X-Content-Type-Options');
+
+        $symbols = $http('/api/symbols');
+        $etag = $symbols['headers']['etag'] ?? '';
+        btAssert($symbols['status'] === 200 && $etag !== '', 'GET /api/symbols returns 200 with an ETag');
+        btAssert(($symbols['headers']['vary'] ?? '') === 'Accept-Encoding', 'Symbols 200 response varies on Accept-Encoding');
+
+        $notModified = $http('/api/symbols', 'GET', ['If-None-Match' => $etag]);
+        btAssert($notModified['status'] === 304 && $notModified['body'] === '', 'GET /api/symbols returns 304 for a matching ETag');
+        btAssert(($notModified['headers']['vary'] ?? '') === 'Accept-Encoding', 'Symbols 304 response keeps Vary: Accept-Encoding');
+
+        $miss = $http('/api/symbols', 'GET', ['If-None-Match' => '"nope"']);
+        btAssert($miss['status'] === 200, 'GET /api/symbols returns 200 for a non-matching ETag');
+
+        $asset = $http('/assets/app.js', 'GET', ['Accept-Encoding' => 'gzip']);
+        btAssert(
+            $asset['status'] === 200 && ($asset['headers']['content-encoding'] ?? '') === 'gzip',
+            'Static assets are served gzip-encoded when accepted'
+        );
+
+        $forbidden = $http('/api/state', 'POST', ['Content-Type' => 'application/json'], '{"preferences":{}}');
+        btAssert($forbidden['status'] === 403, 'POST without X-Better-Tinker is rejected with 403');
+
+        $badDriver = $http('/api/introspect', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], '{"driver":"bogus"}');
+        btAssert($badDriver['status'] === 422, 'Invalid driver is rejected with 422');
+
+        $badShape = $http('/api/state', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], '{"tabs":"nope"}');
+        btAssert($badShape['status'] === 422, 'Invalid state shape is rejected with 422');
+
+        $patch = $http('/api/state', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], '{"changes":{"preferences":{"theme":"light"}}}');
+        $patchBody = json_decode($patch['body'], true);
+        btAssert(
+            $patch['status'] === 200 && ($patchBody['state']['preferences']['theme'] ?? '') === 'light',
+            'PATCH save persists a preference change'
+        );
+    }
+} finally {
+    if (is_resource($serverProc)) {
+        proc_terminate($serverProc);
+        proc_close($serverProc);
+    }
+    btRemoveDir($serverStorage);
+}
+
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";
 exit($failed === 0 ? 0 : 1);

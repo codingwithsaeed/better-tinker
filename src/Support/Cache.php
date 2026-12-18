@@ -46,7 +46,12 @@ final class Cache
     public static function set(string $key, mixed $value, int $ttl = 3600): void
     {
         $dir = self::directory();
-        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+        if (!is_dir($dir)) {
+            // Cache entries hold project paths and metadata: keep them private.
+            @mkdir($dir, 0700, true);
+            @chmod($dir, 0700);
+        }
+        if (!is_dir($dir)) {
             return;
         }
 
@@ -64,6 +69,7 @@ final class Cache
             @unlink($tmp);
             return;
         }
+        @chmod($path, 0600);
 
         // Opportunistically prune expired entries so the cache directory stays small.
         if (random_int(1, 20) === 1) {

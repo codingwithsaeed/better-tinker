@@ -2212,3 +2212,46 @@ details[open] > summary .tree-caret {
     --border-strong: #8f97a6;
   }
 }
+
+/* Boot failure overlay: shown instead of a half-initialized UI */
+.boot-error {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg-shell) 92%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.boot-error-card {
+  width: min(460px, 100%);
+  padding: 28px;
+  text-align: center;
+  background: var(--bg-island);
+  border: 1px solid var(--border);
+  border-radius: var(--r-island);
+  box-shadow: var(--modal-shadow);
+}
+
+.boot-error-card h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.boot-error-card p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+
+.boot-error-card .boot-error-hint {
+  margin-bottom: 18px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}

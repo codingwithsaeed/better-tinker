@@ -14,6 +14,8 @@
   ]);
 
   const state = {
+    rev: 0,
+    loaded: false,
     tabs: [],
     activeTabId: 'tab-1',
     savedSnippets: [],
@@ -68,6 +70,14 @@
   };
 
   let saveTimer = null;
+  let saveRetryTimer = null;
+  let saveInFlight = null;
+  let saveQueued = false;
+  let saveFailures = 0;
+  let editSeq = 0;
+  let dirty = false;
+  // Last successfully persisted snapshot, used to send only real changes.
+  const savedBaseline = { tabs: {}, preferences: {}, snippets: {} };
   let autoRunTimer = null;
   let activeRunId = null;
   let activeAbortController = null;
@@ -169,7 +179,7 @@
 
   const output = window.BetterTinkerOutput.createRenderer({ els, escapeHtml, shortClass, jumpToEditorLine, showToast });
 
-  async function api(path, method = 'GET', body = null, signal = null) {
+  async function api(path, method = 'GET', body = null, signal = null, keepalive = false) {
     const opts = {
       method,
       signal,
@@ -181,6 +191,10 @@
     if (body !== null) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
+      // Browsers reject keepalive bodies larger than 64 KiB.
+      if (keepalive && opts.body.length < 60000) opts.keepalive = true;
+    } else if (keepalive) {
+      opts.keepalive = true;
     }
     const res = await fetch(path, opts);
     const text = await res.text();
@@ -1204,19 +1218,135 @@
     scheduleSave();
   }
 
-  function scheduleSave() {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      const cur = getActiveTab();
-      if (cur) cur.code = getEditorValue();
-      await api('/api/state', 'POST', {
-        tabs: state.tabs,
+  function resetSaveBaseline() {
+    savedBaseline.tabs = {};
+    for (const tab of state.tabs) savedBaseline.tabs[tab.id] = JSON.stringify(tab);
+    savedBaseline.preferences = {};
+    for (const [key, value] of Object.entries(state.preferences)) savedBaseline.preferences[key] = JSON.stringify(value);
+    savedBaseline.snippets = {};
+    for (const snippet of state.savedSnippets) savedBaseline.snippets[snippet.id] = JSON.stringify(snippet);
+  }
+
+  function buildStatePatch() {
+    const current = getActiveTab();
+    if (current) current.code = getEditorValue();
+
+    const changedTabs = state.tabs.filter((tab) => savedBaseline.tabs[tab.id] !== JSON.stringify(tab));
+    const changedSnippets = state.savedSnippets.filter((snippet) => savedBaseline.snippets[snippet.id] !== JSON.stringify(snippet));
+    const preferences = {};
+    for (const [key, value] of Object.entries(state.preferences)) {
+      if (savedBaseline.preferences[key] !== JSON.stringify(value)) preferences[key] = value;
+    }
+
+    const currentTabIds = new Set(state.tabs.map((tab) => tab.id));
+    const currentSnippetIds = new Set(state.savedSnippets.map((snippet) => snippet.id));
+    const removedTabIds = Object.keys(savedBaseline.tabs).filter((id) => !currentTabIds.has(id));
+    const removedSnippetIds = Object.keys(savedBaseline.snippets).filter((id) => !currentSnippetIds.has(id));
+
+    // Per-entity timestamps let the server drop a late-arriving older save.
+    const stamp = Date.now();
+    return {
+      baseRev: state.rev,
+      changes: {
+        tabs: changedTabs.map((tab) => ({ ...tab, updatedAt: stamp })),
+        removedTabIds,
         activeTabId: state.activeTabId,
-        savedSnippets: state.savedSnippets,
-        preferences: state.preferences
-      });
+        savedSnippets: changedSnippets.map((snippet) => ({ ...snippet, updatedAt: stamp })),
+        removedSnippetIds,
+        preferences
+      }
+    };
+  }
+
+  function scheduleSave() {
+    // Never write before the initial state was loaded: saving defaults over
+    // the user's real tabs is exactly the data loss this guard prevents.
+    if (!state.loaded) return;
+    editSeq++;
+    dirty = true;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      enqueueSave();
     }, 450);
   }
+
+  function enqueueSave(options = {}) {
+    if (!state.loaded) return Promise.resolve();
+    // Serialize saves: without this, an older debounced snapshot can land
+    // after a newer one and overwrite it.
+    if (saveInFlight) {
+      saveQueued = true;
+      return saveInFlight;
+    }
+    saveInFlight = performSave(Boolean(options.keepalive)).finally(() => {
+      saveInFlight = null;
+      if (saveQueued) {
+        saveQueued = false;
+        enqueueSave();
+      }
+    });
+    return saveInFlight;
+  }
+
+  async function performSave(keepalive) {
+    const seq = editSeq;
+    let patch;
+    try {
+      patch = buildStatePatch();
+    } catch (err) {
+      console.warn('Could not build state patch:', err);
+      return;
+    }
+
+    try {
+      const res = await api('/api/state', 'POST', patch, null, keepalive);
+      if (!res || res.ok === false) {
+        throw new Error((res && res.error) || 'State save failed');
+      }
+      if (res.state && typeof res.state.rev === 'number') state.rev = res.state.rev;
+      // If edits happened while this request was in flight, keep the baseline
+      // stale so the next save re-sends them (merging is idempotent).
+      if (seq === editSeq) {
+        resetSaveBaseline();
+        dirty = false;
+      }
+      saveFailures = 0;
+    } catch (err) {
+      saveFailures++;
+      const delay = Math.min(10000, 500 * 2 ** Math.min(saveFailures, 5));
+      clearTimeout(saveRetryTimer);
+      saveRetryTimer = setTimeout(() => enqueueSave(), delay);
+      if (saveFailures === 1) showToast('Could not save changes - retrying…');
+      console.warn('State save failed:', err);
+    }
+  }
+
+  function flushSaveNow() {
+    if (!state.loaded) return;
+    if (!saveTimer && !dirty && !saveInFlight) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (!saveInFlight) {
+      enqueueSave({ keepalive: true });
+      return;
+    }
+    // A request is already in flight and may not survive the unload: send the
+    // latest snapshot too. The server merge keeps the newer write per entity.
+    try {
+      const patch = buildStatePatch();
+      api('/api/state', 'POST', patch, null, true).catch(() => {});
+    } catch (err) {
+      console.warn('Could not flush state:', err);
+    }
+  }
+
+  window.addEventListener('pagehide', flushSaveNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSaveNow();
+  });
 
   // ---------------------------------------------------------------------------
   // Execution & Output Cards
@@ -1325,6 +1455,12 @@
         rollback: state.preferences.rollbackTransaction,
         recordHistory: !isAuto
       }, activeAbortController.signal);
+
+      // HTTP-level failures (403/422/500) have no execution metadata; real
+      // PHP errors do, and must still be rendered as a result.
+      if (!res || (res.error && !res.meta)) {
+        throw new Error((res && res.error) || 'Execution failed');
+      }
 
       if (res.is_empty) {
         state.magicByLine = {};
@@ -1456,7 +1592,9 @@
         dockerWorkdir: state.preferences.dockerWorkdir,
         refresh
       });
-      if (info.error) throw new Error(info.error);
+      if (!info || info.ok === false || info.error) {
+        throw new Error((info && info.error) || 'Introspection failed');
+      }
       state.introspection = info;
       const count = (info.models || []).length;
       els.badgeModels.style.display = count > 0 ? 'inline-block' : 'none';
@@ -1568,7 +1706,13 @@
   }
 
   async function browseToPath(targetPath, syncInput = true) {
-    const res = await api('/api/fs/browse', 'POST', { path: targetPath });
+    let res;
+    try {
+      res = await api('/api/fs/browse', 'POST', { path: targetPath });
+    } catch (err) {
+      showToast(err?.message || 'Could not browse the filesystem');
+      return;
+    }
     state.browserCurrentPath = res.current || targetPath || '/';
     state.browserParentPath = res.parent || null;
 
@@ -1617,7 +1761,17 @@
 
   async function refreshContainersList() {
     // Explicit user refresh: bypass the short server-side container cache.
-    const res = await api('/api/containers?refresh=1');
+    let res;
+    try {
+      res = await api('/api/containers?refresh=1');
+    } catch (err) {
+      showToast(err?.message || 'Could not list Docker containers');
+      return;
+    }
+    if (!res || res.ok === false) {
+      showToast((res && res.error) || 'Could not list Docker containers');
+      return;
+    }
     state.dockerAvailable = Boolean(res.available);
     state.containers = res.containers || [];
     els.dockerContainerSelect.innerHTML = state.containers.length
@@ -2265,56 +2419,86 @@
     onEditorChanged();
   }
 
+  function showBootError(err) {
+    console.error('Better Tinker failed to start:', err);
+    if (document.getElementById('bootError')) return;
+    const overlay = document.createElement('div');
+    overlay.id = 'bootError';
+    overlay.className = 'boot-error';
+    overlay.innerHTML = `
+      <div class="boot-error-card" role="alert">
+        <h2>Could not connect to Better Tinker</h2>
+        <p>${escapeHtml(err && err.message ? err.message : 'The server did not respond.')}</p>
+        <p class="boot-error-hint">Your saved tabs were not changed. Make sure the server is running, then retry.</p>
+        <button type="button" class="btn-primary-sm" id="bootErrorRetry">Retry</button>
+      </div>`;
+    overlay.querySelector('#bootErrorRetry').addEventListener('click', () => location.reload());
+    document.body.appendChild(overlay);
+  }
+
   async function init() {
-    // Start the status request in parallel with Monaco initialization.
-    const statusPromise = api('/api/status');
-    await initMonacoEditor();
-    bindEvents();
-    const res = await statusPromise;
+    try {
+      // Start the status request in parallel with Monaco initialization.
+      const [res] = await Promise.all([api('/api/status'), initMonacoEditor()]);
+      bindEvents();
 
-    state.phpBinaries = res.php_binaries || [];
-    state.phpSymbols = { functions: [], classes: [], constants: [] };
-    // The symbol table is large; fetch it lazily so the first paint is not blocked.
-    const symbolsUnavailable = (err) => {
-      // Do not fail silently: without symbols autocomplete is heavily limited.
-      console.warn('Symbol table unavailable, autocomplete will be limited:', err);
-      showToast('IntelliSense symbols unavailable - autocomplete is limited');
-    };
-    api('/api/symbols')
-      .then((symbols) => {
-        if (symbols && symbols.php_symbols) state.phpSymbols = symbols.php_symbols;
-        else symbolsUnavailable(symbols);
-      })
-      .catch(symbolsUnavailable);
-    state.dockerAvailable = Boolean(res.docker?.available);
-    state.containers = res.docker?.containers || [];
+      if (!res || res.ok === false) {
+        throw new Error((res && res.error) || 'The server did not return application status.');
+      }
 
-    const st = res.state || {};
-    state.tabs = Array.isArray(st.tabs) && st.tabs.length ? st.tabs : [{ id: 'tab-1', title: 'Scratch 1', code: "<?php\n\n" }];
-    state.activeTabId = st.activeTabId || state.tabs[0].id;
-    state.savedSnippets = st.savedSnippets || [];
-    state.recentProjects = st.recentProjects || [];
-    state.history = st.history || [];
-    state.preferences = { ...state.preferences, ...(st.preferences || {}) };
-    if (!state.preferences.fontSize || state.preferences.fontSize < 14) {
-      state.preferences.fontSize = 15;
+      state.phpBinaries = res.php_binaries || [];
+      state.phpSymbols = { functions: [], classes: [], constants: [] };
+      // The symbol table is large; fetch it lazily so the first paint is not blocked.
+      const symbolsUnavailable = (err) => {
+        // Do not fail silently: without symbols autocomplete is heavily limited.
+        console.warn('Symbol table unavailable, autocomplete will be limited:', err);
+        showToast('IntelliSense symbols unavailable - autocomplete is limited');
+      };
+      api('/api/symbols')
+        .then((symbols) => {
+          if (symbols && symbols.php_symbols) state.phpSymbols = symbols.php_symbols;
+          else symbolsUnavailable(symbols);
+        })
+        .catch(symbolsUnavailable);
+      state.dockerAvailable = Boolean(res.docker?.available);
+      state.containers = res.docker?.containers || [];
+
+      const st = res.state || {};
+      state.tabs = Array.isArray(st.tabs) && st.tabs.length ? st.tabs : [{ id: 'tab-1', title: 'Scratch 1', code: "<?php\n\n" }];
+      state.activeTabId = st.activeTabId || state.tabs[0].id;
+      state.savedSnippets = st.savedSnippets || [];
+      state.recentProjects = st.recentProjects || [];
+      state.history = st.history || [];
+      state.preferences = { ...state.preferences, ...(st.preferences || {}) };
+      state.rev = Number(st.rev) || 0;
+      if (!state.preferences.fontSize || state.preferences.fontSize < 14) {
+        state.preferences.fontSize = 15;
+      }
+
+      els.phpBinarySelect.innerHTML = state.phpBinaries.map((b) =>
+        `<option value="${escapeHtml(b.path)}">PHP ${escapeHtml(b.version)} (${escapeHtml(b.path)})</option>`
+      ).join('');
+      if (state.preferences.phpBinary) els.phpBinarySelect.value = state.preferences.phpBinary;
+      else if (state.phpBinaries[0]) state.preferences.phpBinary = state.phpBinaries[0].path;
+
+      els.dockerWorkdirInput.value = state.preferences.dockerWorkdir || '/var/www/html';
+
+      applyVisualPreferences();
+      renderTabs();
+
+      const active = getActiveTab();
+      setEditorValue(active ? active.code : "<?php\n\n", true);
+      renderEditorOverlay();
+
+      // From here on edits may be persisted; the baseline is what the server
+      // already has, so only genuine changes are sent.
+      resetSaveBaseline();
+      state.loaded = true;
+
+      await introspectTarget();
+    } catch (err) {
+      showBootError(err);
     }
-
-    els.phpBinarySelect.innerHTML = state.phpBinaries.map((b) =>
-      `<option value="${escapeHtml(b.path)}">PHP ${escapeHtml(b.version)} (${escapeHtml(b.path)})</option>`
-    ).join('');
-    if (state.preferences.phpBinary) els.phpBinarySelect.value = state.preferences.phpBinary;
-    else if (state.phpBinaries[0]) state.preferences.phpBinary = state.phpBinaries[0].path;
-
-    els.dockerWorkdirInput.value = state.preferences.dockerWorkdir || '/var/www/html';
-
-    applyVisualPreferences();
-    renderTabs();
-
-    const active = getActiveTab();
-    setEditorValue(active ? active.code : "<?php\n\n", true);
-    renderEditorOverlay();
-    await introspectTarget();
   }
 
   init();

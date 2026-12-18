@@ -12,7 +12,7 @@ final class Storage
     public function __construct(string $storageDir, int $maxHistory = 100)
     {
         if (!is_dir($storageDir)) {
-            @mkdir($storageDir, 0775, true);
+            @mkdir($storageDir, 0700, true);
         }
         $this->stateFile = rtrim($storageDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'studio_state.json';
         $this->maxHistory = $maxHistory;
@@ -38,21 +38,40 @@ final class Storage
             return $defaults;
         }
 
-        return array_replace($defaults, $decoded);
+        $state = array_replace($defaults, $decoded);
+        $state['rev'] = max(0, (int) ($state['rev'] ?? 0));
+        if (!is_array($state['tabs']) || $state['tabs'] === []) {
+            $state['tabs'] = $defaults['tabs'];
+        }
+
+        return $state;
     }
 
     /**
+     * Persist a state change. Two shapes are accepted:
+     *
+     *  - Legacy full-state: {tabs, activeTabId, savedSnippets, preferences, ...}
+     *    replaces those keys wholesale (kept for API compatibility).
+     *  - Patch: {baseRev, changes: {tabs, removedTabIds, preferences, ...}}
+     *    merges per entity under the file lock, so one open window cannot
+     *    overwrite another window's edits.
+     *
      * @param array<string, mixed> $patch
-     * @return array<string, mixed>
+     * @return array<string, mixed> the full state after the write
+     * @throws \RuntimeException when the state cannot be persisted
      */
     public function save(array $patch): array
     {
         return $this->withLock(function () use ($patch): array {
             $current = $this->load();
 
-            foreach (['tabs', 'activeTabId', 'savedSnippets', 'recentProjects', 'preferences', 'history'] as $key) {
-                if (array_key_exists($key, $patch)) {
-                    $current[$key] = $patch[$key];
+            if (isset($patch['changes']) && is_array($patch['changes'])) {
+                $current = $this->applyChanges($current, $patch['changes']);
+            } else {
+                foreach (['tabs', 'activeTabId', 'savedSnippets', 'recentProjects', 'preferences', 'history'] as $key) {
+                    if (array_key_exists($key, $patch)) {
+                        $current[$key] = $patch[$key];
+                    }
                 }
             }
 
@@ -60,6 +79,7 @@ final class Storage
                 $current['history'] = array_slice($current['history'], 0, $this->maxHistory);
             }
 
+            $current['rev'] = (int) ($current['rev'] ?? 0) + 1;
             $this->write($current);
 
             return $current;
@@ -68,6 +88,7 @@ final class Storage
 
     /**
      * @param array<string, mixed> $entry
+     * @throws \RuntimeException when the state cannot be persisted
      */
     public function appendHistory(array $entry): void
     {
@@ -87,8 +108,105 @@ final class Storage
 
             array_unshift($history, $entry);
             $state['history'] = array_slice($history, 0, $this->maxHistory);
+            $state['rev'] = (int) ($state['rev'] ?? 0) + 1;
             $this->write($state);
         });
+    }
+
+    /**
+     * Merge a client patch into the current state. Entity-level merging keeps
+     * two open windows from clobbering each other; updatedAt makes a
+     * late-arriving older save lose against a newer one.
+     *
+     * @param array<string, mixed> $current
+     * @param array<string, mixed> $changes
+     * @return array<string, mixed>
+     */
+    private function applyChanges(array $current, array $changes): array
+    {
+        if (array_key_exists('tabs', $changes)) {
+            $current['tabs'] = $this->mergeEntities(
+                is_array($current['tabs'] ?? null) ? $current['tabs'] : [],
+                $changes['tabs'],
+                (array) ($changes['removedTabIds'] ?? []),
+                false
+            );
+        }
+
+        if (array_key_exists('savedSnippets', $changes)) {
+            $current['savedSnippets'] = $this->mergeEntities(
+                is_array($current['savedSnippets'] ?? null) ? $current['savedSnippets'] : [],
+                $changes['savedSnippets'],
+                (array) ($changes['removedSnippetIds'] ?? []),
+                true
+            );
+        }
+
+        if (array_key_exists('activeTabId', $changes) && is_string($changes['activeTabId']) && $changes['activeTabId'] !== '') {
+            $current['activeTabId'] = $changes['activeTabId'];
+        }
+
+        if (array_key_exists('preferences', $changes)) {
+            if (!is_array($changes['preferences'])) {
+                throw new \InvalidArgumentException('Field "changes.preferences" must be an object.');
+            }
+            $preferences = is_array($current['preferences'] ?? null) ? $current['preferences'] : [];
+            $current['preferences'] = array_replace($preferences, $changes['preferences']);
+        }
+
+        foreach (['recentProjects', 'history'] as $key) {
+            if (array_key_exists($key, $changes) && is_array($changes[$key])) {
+                $current[$key] = $changes[$key];
+            }
+        }
+
+        return $current;
+    }
+
+    /**
+     * @param array<int, mixed> $existing
+     * @param array<int, mixed> $removedIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function mergeEntities(array $existing, mixed $incoming, array $removedIds, bool $prependNew): array
+    {
+        if (!is_array($incoming)) {
+            throw new \InvalidArgumentException('Entity patches must be arrays.');
+        }
+
+        $merged = [];
+        foreach ($existing as $entity) {
+            if (is_array($entity) && isset($entity['id'])) {
+                $merged[(string) $entity['id']] = $entity;
+            }
+        }
+
+        $new = [];
+        foreach ($incoming as $entity) {
+            if (!is_array($entity) || !isset($entity['id'])) {
+                continue;
+            }
+            $id = (string) $entity['id'];
+            $previousAt = (int) ($merged[$id]['updatedAt'] ?? 0);
+            $incomingAt = (int) ($entity['updatedAt'] ?? 0);
+            if ($incomingAt > 0 && $previousAt > $incomingAt) {
+                // A newer edit already landed; ignore this late, stale write.
+                continue;
+            }
+            if (isset($merged[$id])) {
+                $merged[$id] = $entity;
+            } else {
+                $new[$id] = $entity;
+            }
+        }
+
+        foreach ($removedIds as $id) {
+            unset($merged[$id]);
+        }
+
+        $merged = $prependNew ? ($new + $merged) : ($merged + $new);
+
+        return array_values($merged);
     }
 
     /**
@@ -105,6 +223,7 @@ final class Storage
         if ($handle === false) {
             return $callback();
         }
+        @chmod($lockFile, 0600);
 
         try {
             @flock($handle, LOCK_EX);
@@ -117,21 +236,27 @@ final class Storage
 
     /**
      * @param array<string, mixed> $state
+     * @throws \RuntimeException when the state could not be written
      */
     private function write(array $state): void
     {
         $json = json_encode($state, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($json === false) {
+            throw new \RuntimeException('Could not encode studio state.');
+        }
+
+        // State contains user code and history: keep it private.
+        $tmpFile = $this->stateFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
+        if (@file_put_contents($tmpFile, $json, LOCK_EX) === strlen($json) && @rename($tmpFile, $this->stateFile)) {
+            @chmod($this->stateFile, 0600);
             return;
         }
 
-        $tmpFile = $this->stateFile . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
-        if (@file_put_contents($tmpFile, $json, LOCK_EX) !== false) {
-            @rename($tmpFile, $this->stateFile);
-        } else {
-            @unlink($tmpFile);
-            @file_put_contents($this->stateFile, $json, LOCK_EX);
+        @unlink($tmpFile);
+        if (@file_put_contents($this->stateFile, $json, LOCK_EX) !== strlen($json)) {
+            throw new \RuntimeException('Could not persist studio state to ' . $this->stateFile);
         }
+        @chmod($this->stateFile, 0600);
     }
 
     /**
@@ -140,6 +265,7 @@ final class Storage
     private function defaultState(): array
     {
         return [
+            'rev' => 0,
             'activeTabId' => 'tab-1',
             'tabs' => [
                 [

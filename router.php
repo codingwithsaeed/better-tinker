@@ -17,8 +17,15 @@ spl_autoload_register(static function (string $class): void {
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
+header_remove('X-Powered-By');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: no-referrer');
+// Only a clickjacking directive: a full CSP needs browser-level verification
+// against Monaco's workers and inline styles before it is enabled.
+header("Content-Security-Policy: frame-ancestors 'none'");
+
 if (str_starts_with($uri, '/api/')) {
-    header_remove('X-Powered-By');
     $config = require __DIR__ . '/config/config.php';
     $controller = new \BetterTinker\Http\ApiController($config);
     $controller->handle($method, $uri);
@@ -37,7 +44,6 @@ $serveStatic = static function (string $file): bool {
     header('Cache-Control: no-cache, must-revalidate');
     header('ETag: ' . $etag);
     header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $mtime) . ' GMT');
-    header('X-Content-Type-Options: nosniff');
     header('Vary: Accept-Encoding');
 
     $ifNoneMatch = trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
@@ -80,11 +86,15 @@ $serveStatic = static function (string $file): bool {
             $body = @file_get_contents($file);
             $compressed = $body !== false ? gzencode($body, 6) : false;
             if ($compressed !== false) {
-                if (!is_dir($cacheDir) && !@mkdir($cacheDir, 0775, true) && !is_dir($cacheDir)) {
+                if (!is_dir($cacheDir)) {
+                    @mkdir($cacheDir, 0700, true);
+                }
+                if (!is_dir($cacheDir)) {
                     // Fall through: serve the compressed bytes without caching.
                 } else {
                     $tmp = $gzPath . '.tmp.' . getmypid();
                     if (@file_put_contents($tmp, $compressed) === strlen($compressed) && @rename($tmp, $gzPath)) {
+                        @chmod($gzPath, 0600);
                         // Opportunistically drop stale variants of edited assets.
                         if (random_int(1, 20) === 1) {
                             foreach (glob($cacheDir . '/*.gz') ?: [] as $stale) {
