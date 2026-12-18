@@ -63,9 +63,37 @@ if [[ "$HOST" == "0.0.0.0" ]]; then
   URL="http://localhost:${PORT}"
 fi
 
+# A non-loopback bind exposes code execution: require an access token.
+TOKEN=""
+case "$HOST" in
+  127.*|localhost|::1|\[::1\]) ;;
+  *)
+    if [[ -n "${BETTER_TINKER_TOKEN:-}" ]]; then
+      TOKEN="$BETTER_TINKER_TOKEN"
+    else
+      TOKEN_FILE="${BETTER_TINKER_STORAGE_DIR:-$ROOT_DIR/storage}/auth_token"
+      STORAGE_DIR="$(dirname "$TOKEN_FILE")"
+      if [[ ! -d "$STORAGE_DIR" ]]; then
+        mkdir -p "$STORAGE_DIR"
+        chmod 700 "$STORAGE_DIR" 2>/dev/null || true
+      fi
+      if [[ ! -s "$TOKEN_FILE" ]]; then
+        php -r 'echo bin2hex(random_bytes(32));' > "$TOKEN_FILE"
+        chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+      fi
+      TOKEN="$(cat "$TOKEN_FILE")"
+      export BETTER_TINKER_TOKEN="$TOKEN"
+    fi
+    ;;
+esac
+
 printf '\n  >✦  Better Tinker Studio\n\n'
 printf '  URL   %s\n' "$URL"
 printf '  PHP   %s\n' "$(php -r 'echo PHP_VERSION;')"
+if [[ -n "$TOKEN" ]]; then
+  printf '  Token %s\n' "$TOKEN"
+  printf '  Open  %s/?token=%s\n' "$URL" "$TOKEN"
+fi
 if [[ -n "$PROJECT_PATH" ]]; then
   printf '  App   %s\n' "$PROJECT_PATH"
 fi

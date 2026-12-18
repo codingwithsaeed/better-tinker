@@ -9,6 +9,7 @@ use BetterTinker\Engine\DockerRunner;
 use BetterTinker\Engine\Introspector;
 use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
+use BetterTinker\Support\Auth;
 use BetterTinker\Support\Cache;
 use BetterTinker\Support\EnvFinder;
 use BetterTinker\Support\Http;
@@ -21,6 +22,7 @@ final class ApiController
     private Storage $storage;
     private LocalRunner $localRunner;
     private DockerRunner $dockerRunner;
+    private Auth $auth;
 
     /**
      * @param array<string, mixed> $config
@@ -38,6 +40,12 @@ final class ApiController
         $timeout = (int) ($config['default_timeout_seconds'] ?? 30);
         $this->localRunner = new LocalRunner($timeout);
         $this->dockerRunner = new DockerRunner($timeout);
+        $explicitToken = trim((string) ($config['auth_token'] ?? ''));
+        $this->auth = new Auth(
+            (string) ($config['host'] ?? '127.0.0.1'),
+            (string) $config['storage_dir'],
+            $explicitToken !== '' ? $explicitToken : null
+        );
     }
 
     public function handle(string $method, string $uriPath): void
@@ -49,6 +57,16 @@ final class ApiController
         header('Referrer-Policy: no-referrer');
 
         try {
+            // Token gate applies to every method, including GETs that expose
+            // project paths and saved code when the server is not loopback-only.
+            if (!$this->auth->checkRequest($_SERVER, $_GET, $_COOKIE)) {
+                $this->sendJson([
+                    'ok' => false,
+                    'error' => 'Unauthorized: missing or invalid access token.',
+                ], 401);
+                return;
+            }
+
             if ($method !== 'GET' && !$this->isAuthorizedRequest()) {
                 $this->sendJson([
                     'ok' => false,
@@ -340,17 +358,7 @@ final class ApiController
     {
         $requested = $this->stringField($body, 'path');
         if ($requested === '') {
-            $defaultPath = (string) ($this->config['default_project_path'] ?? '');
-            if ($defaultPath !== '' && is_dir($defaultPath)) {
-                $requested = $defaultPath;
-            } elseif (is_dir('/workspace')) {
-                $requested = '/workspace';
-            } else {
-                $requested = dirname(__DIR__, 3);
-                if (!is_dir($requested)) {
-                    $requested = getenv('HOME') ?: (getcwd() ?: '/');
-                }
-            }
+            $requested = $this->browseRoots()[0] ?? '';
         }
 
         if ($requested === '~') {
@@ -368,6 +376,17 @@ final class ApiController
                 'error' => 'Directory does not exist or is not readable: ' . $requested,
                 'current' => $requested,
                 'parent' => dirname($requested),
+                'is_laravel' => false,
+                'directories' => [],
+            ];
+        }
+
+        if (!$this->isWithinBrowseRoots($current)) {
+            return [
+                'ok' => false,
+                'error' => 'Directory is outside the allowed browse roots. Set BETTER_TINKER_BROWSE_ROOTS to allow it.',
+                'current' => $current,
+                'parent' => null,
                 'is_laravel' => false,
                 'directories' => [],
             ];
@@ -423,14 +442,75 @@ final class ApiController
             }
         }
 
+        $parent = dirname($current);
+        if ($parent === $current || !$this->isWithinBrowseRoots($parent)) {
+            $parent = null;
+        }
+
         return [
             'ok' => true,
             'current' => $current,
-            'parent' => dirname($current) !== $current ? dirname($current) : null,
+            'parent' => $parent,
             'is_laravel' => $currentIsLaravel,
             'shortcuts' => $shortcuts,
             'directories' => $dirs,
         ];
+    }
+
+    /**
+     * Directories the folder browser may traverse. Everything outside them is
+     * refused, so a reachable server cannot enumerate the whole filesystem.
+     *
+     * @return array<int, string>
+     */
+    private function browseRoots(): array
+    {
+        $roots = [];
+        foreach (explode(',', (string) ($this->config['browse_roots'] ?? '')) as $root) {
+            $root = trim($root);
+            if ($root !== '') {
+                $roots[] = $root;
+            }
+        }
+
+        if ($roots === []) {
+            foreach ([
+                (string) ($this->config['default_project_path'] ?? ''),
+                (string) ($this->config['projects_root'] ?? ''),
+                getenv('HOME') ?: '',
+                '/workspace',
+            ] as $root) {
+                if ($root !== '') {
+                    $roots[] = $root;
+                }
+            }
+        }
+
+        $resolved = [];
+        foreach ($roots as $root) {
+            $real = @realpath($root);
+            if ($real !== false && is_dir($real)) {
+                $resolved[$real] = true;
+            }
+        }
+
+        return array_keys($resolved);
+    }
+
+    private function isWithinBrowseRoots(string $path): bool
+    {
+        $real = @realpath($path);
+        if ($real === false) {
+            return false;
+        }
+
+        foreach ($this->browseRoots() as $root) {
+            if ($real === $root || str_starts_with($real, rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

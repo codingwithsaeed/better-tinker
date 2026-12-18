@@ -14,6 +14,9 @@ services:
     environment:
       BETTER_TINKER_HOST: "0.0.0.0"
       BETTER_TINKER_PORT: "4040"
+      # A non-loopback bind requires a token. Set one here, or read the
+      # generated token from the container logs.
+      # BETTER_TINKER_TOKEN: "${BETTER_TINKER_TOKEN:-}"
       # Mode 1: Execute directly against the mounted source on the shared Docker network (accessing neighbor mysql/redis containers)
       BETTER_TINKER_DEFAULT_PATH: "/workspace"
       # Mode 2 (recommended for custom runtimes): Set your main Laravel container name so code runs with its exact PHP & extensions:

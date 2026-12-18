@@ -60,6 +60,15 @@ if (\$__bt_explicit_cwd !== null && is_dir(\$__bt_explicit_cwd)) {
 }
 \$__bt_cwd = getcwd() ?: '.';
 
+// Docker runs: publish our PID inside the container so a cancel can reach it.
+\$__bt_pid_file = getenv('BETTER_TINKER_PID_FILE');
+if (is_string(\$__bt_pid_file) && \$__bt_pid_file !== '') {
+    @file_put_contents(\$__bt_pid_file, (string) getmypid());
+    register_shutdown_function(static function () use (\$__bt_pid_file): void {
+        @unlink(\$__bt_pid_file);
+    });
+}
+
 \$__bt_boot_start = microtime(true);
 \$__bt_laravel_booted = false;
 \$__bt_laravel_version = null;

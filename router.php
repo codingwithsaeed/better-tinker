@@ -25,8 +25,53 @@ header('Referrer-Policy: no-referrer');
 // against Monaco's workers and inline styles before it is enabled.
 header("Content-Security-Policy: frame-ancestors 'none'");
 
+$config = require __DIR__ . '/config/config.php';
+$auth = new \BetterTinker\Support\Auth(
+    (string) ($config['host'] ?? '127.0.0.1'),
+    (string) ($config['storage_dir'] ?? (__DIR__ . '/storage')),
+    trim((string) ($config['auth_token'] ?? '')) !== '' ? (string) $config['auth_token'] : null
+);
+
+if ($auth->required()) {
+    // A valid ?token=... sets the session cookie once and redirects to a clean URL.
+    $queryToken = (string) ($_GET['token'] ?? '');
+    if ($queryToken !== '' && $auth->checkRequest([], ['token' => $queryToken], [])) {
+        setcookie(\BetterTinker\Support\Auth::COOKIE_NAME, $queryToken, [
+            'expires' => 0,
+            'path' => '/',
+            'httponly' => true,
+            'samesite' => 'Strict',
+        ]);
+        $remaining = $_GET;
+        unset($remaining['token']);
+        $location = $uri . ($remaining !== [] ? '?' . http_build_query($remaining) : '');
+        header('Location: ' . $location, true, 302);
+        return true;
+    }
+
+    if (!$auth->checkRequest($_SERVER, $_GET, $_COOKIE)) {
+        http_response_code(401);
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo <<<'HTML'
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Better Tinker - access token required</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#06070a;color:#f3f6fa;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
+  <main style="max-width:440px;padding:32px;border:1px solid #222630;border-radius:14px;background:#0b0d11">
+    <h1 style="margin:0 0 12px;font-size:18px">Access token required</h1>
+    <p style="margin:0 0 10px;color:#cfd6e1">This Better Tinker server is reachable beyond localhost, so it requires an access token.</p>
+    <p style="margin:0 0 10px;color:#8b94a4">Find the token in the server terminal or container logs (or the <code>BETTER_TINKER_TOKEN</code> you configured), then open:</p>
+    <p style="margin:0;color:#61afef;word-break:break-all"><code>http://&lt;host&gt;:&lt;port&gt;/?token=&lt;token&gt;</code></p>
+  </main>
+</body>
+</html>
+HTML;
+        return true;
+    }
+}
+
 if (str_starts_with($uri, '/api/')) {
-    $config = require __DIR__ . '/config/config.php';
     $controller = new \BetterTinker\Http\ApiController($config);
     $controller->handle($method, $uri);
     return true;

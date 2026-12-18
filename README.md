@@ -75,8 +75,10 @@ Environment variables (all optional):
 | `BETTER_TINKER_DEFAULT_PATH` | - | Project opened on first launch. |
 | `BETTER_TINKER_DOCKER_CONTAINER` | - | Container selected on first launch. |
 | `BETTER_TINKER_TIMEOUT` | `30` | Execution timeout in seconds. |
-| `BETTER_TINKER_STORAGE_DIR` | `storage/` | Where state and caches are written. |
+| `BETTER_TINKER_STORAGE_DIR` | `storage/` | Where state, caches and the access token are written. |
 | `BETTER_TINKER_PROJECTS_ROOT` | parent of the install (local only) | "Projects" shortcut in the folder browser. |
+| `BETTER_TINKER_BROWSE_ROOTS` | default path, projects root, `$HOME`, `/workspace` | Comma-separated directories the folder browser may traverse. |
+| `BETTER_TINKER_TOKEN` | auto-generated | Fixed access token for non-loopback binds. |
 
 Performance caches live under `storage/cache/` and are safe to delete at any time:
 
@@ -84,7 +86,7 @@ Performance caches live under `storage/cache/` and are safe to delete at any tim
 - Project introspection is cached per target fingerprint (path + file sizes/mtimes) and merges concurrent boots into one. Local projects re-introspect after code changes; Docker targets cannot be fingerprinted from the host, so their cache expires after 60 seconds (or use **Refresh Project Models & IntelliSense**).
 - `/api/symbols` and static assets are served with `ETag`/`304` revalidation; compressed assets are cached under `storage/http-cache/`.
 
-> **Security note:** Better Tinker is a local development tool with no user authentication. Binding it to a non-loopback address (`--host 0.0.0.0`) exposes code execution and your project files to everyone who can reach the port. Keep it on `127.0.0.1` unless you add your own network-level protection.
+> **Security note:** Better Tinker runs code and reads project files. On loopback (`127.0.0.1`, the default) it stays frictionless, but as soon as it binds a non-loopback address (`--host 0.0.0.0`, or inside Docker) it requires an access token: requests without it get `401`, including `GET /api/*` and the HTML page. The token is read from `BETTER_TINKER_TOKEN`, or generated into `storage/auth_token` (0600) on first use and printed in the server logs. Open `http://<host>:<port>/?token=<token>` once; a `SameSite=Strict` cookie keeps the session. In Docker, find the token with `docker compose logs better-tinker` (or set `BETTER_TINKER_TOKEN`). The folder browser is also restricted to the configured browse roots.
 
 ## Running with Docker
 

@@ -10,6 +10,10 @@ services:
       BETTER_TINKER_HOST: "0.0.0.0"
       BETTER_TINKER_PORT: "4040"
       BETTER_TINKER_DEFAULT_PATH: "/workspace"
+      # A non-loopback bind requires a token. Set one here, or read the
+      # generated token from `docker compose logs better-tinker` and open
+      # http://127.0.0.1:4040/?token=<token> once.
+      # BETTER_TINKER_TOKEN: "${BETTER_TINKER_TOKEN:-}"
     volumes:
       # Mount your Laravel project directory here (e.g., ../my-laravel-app:/workspace)
       - "${LARAVEL_PROJECT_PATH:-./}:/workspace"

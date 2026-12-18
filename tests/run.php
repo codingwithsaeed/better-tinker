@@ -27,6 +27,7 @@ use BetterTinker\Engine\Introspector;
 use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
 use BetterTinker\Http\ApiController;
+use BetterTinker\Support\Auth;
 use BetterTinker\Support\Cache;
 use BetterTinker\Support\Http;
 use BetterTinker\Support\Storage;
@@ -299,8 +300,13 @@ btAssert(LocalRunner::cancel('../bad') === false, 'Rejects invalid cancellation 
 btAssert(LocalRunner::cancel('nonexistent_run_123') === false, 'Cancelling an unknown run returns false');
 
 $runId = 'test_' . bin2hex(random_bytes(8));
-$pidFile = sys_get_temp_dir() . '/better-tinker-run-' . $runId . '.pid';
-$cancelFile = sys_get_temp_dir() . '/better-tinker-cancel-' . $runId;
+$pidFileMethod = new ReflectionMethod(LocalRunner::class, 'pidFile');
+$pidFileMethod->setAccessible(true);
+$cancelFileMethod = new ReflectionMethod(LocalRunner::class, 'cancelFile');
+$cancelFileMethod->setAccessible(true);
+$pidFile = $pidFileMethod->invoke(null, $runId);
+$cancelFile = $cancelFileMethod->invoke(null, $runId);
+btAssert(is_string($pidFile) && is_string($cancelFile), 'Run files live in a private directory');
 $workerCode = <<<'PHP'
 require 'src/Engine/LocalRunner.php';
 require 'src/Engine/PayloadGenerator.php';
@@ -314,11 +320,17 @@ $worker = proc_open([PHP_BINARY, '-r', $workerCode, $runId], [1 => ['pipe', 'w']
 btAssert(is_resource($worker), 'Starts cancellation test worker');
 if (is_resource($worker)) {
     for ($i = 0; $i < 80; $i++) {
-        if (is_file($pidFile) && (int) file_get_contents($pidFile) > 0) {
-            break;
+        if (is_file($pidFile)) {
+            $meta = json_decode((string) file_get_contents($pidFile), true);
+            if ((int) ($meta['pid'] ?? 0) > 0) {
+                break;
+            }
         }
         usleep(25000);
     }
+    clearstatcache();
+    btAssert((fileperms(dirname((string) $pidFile)) & 0777) === 0700, 'Run directory is 0700');
+    btAssert(is_file($pidFile) && (fileperms($pidFile) & 0777) === 0600, 'PID file is 0600');
     btAssert(LocalRunner::cancel($runId), 'Cancels a running PHP process');
     $result = json_decode((string) stream_get_contents($pipes[1]), true);
     fclose($pipes[1]);
@@ -540,9 +552,13 @@ $serverProc = null;
 try {
     @mkdir($serverStorage, 0700, true);
     $serverLog = $serverStorage . '/server.log';
+    $authToken = 'integration-token-' . bin2hex(random_bytes(8));
     $serverEnv = getenv();
     $serverEnv['BETTER_TINKER_STORAGE_DIR'] = $serverStorage;
-    $serverEnv['BETTER_TINKER_HOST'] = '127.0.0.1';
+    // Bind loopback but tell the app it listens publicly: exercises the token
+    // gate without opening a real non-loopback socket in tests.
+    $serverEnv['BETTER_TINKER_HOST'] = '0.0.0.0';
+    $serverEnv['BETTER_TINKER_TOKEN'] = $authToken;
     $serverEnv['BETTER_TINKER_PORT'] = (string) $serverPort;
     $serverProc = @proc_open(
         [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-S', '127.0.0.1:' . $serverPort, '-t', $rootDir . '/public', $rootDir . '/router.php'],
@@ -566,10 +582,12 @@ try {
     }
 
     if (!$ready) {
-        $skipped += 12;
+        $skipped += 17;
         echo "  [SKIP] PHP built-in server could not start; skipping HTTP integration tests\n";
     } else {
-        $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null) use ($serverPort): array {
+        $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null, bool $follow = true) use ($serverPort, $authToken): array {
+            // Authenticated by default; individual tests override the header.
+            $headers += ['X-Better-Tinker-Token' => $authToken];
             $headerLines = [];
             foreach ($headers as $name => $value) {
                 $headerLines[] = $name . ': ' . $value;
@@ -579,6 +597,7 @@ try {
                 'header' => implode("\r\n", $headerLines),
                 'content' => $body ?? '',
                 'ignore_errors' => true,
+                'follow_location' => $follow ? 1 : 0,
                 'timeout' => 15,
             ]]);
             $http_response_header = [];
@@ -644,6 +663,27 @@ try {
             $intro['status'] === 200 && ($introBody['ok'] ?? false) === true && ($introBody['is_laravel'] ?? null) === false,
             'POST /api/introspect works for a non-Laravel project'
         );
+
+        $unauthorized = $http('/api/status', 'GET', ['X-Better-Tinker-Token' => '']);
+        btAssert($unauthorized['status'] === 401, 'GET /api/status requires the token on non-loopback binds');
+
+        $wrongToken = $http('/api/status', 'GET', ['X-Better-Tinker-Token' => 'wrong-token']);
+        btAssert($wrongToken['status'] === 401, 'A wrong token is rejected');
+
+        $pageNoToken = $http('/', 'GET', ['X-Better-Tinker-Token' => '']);
+        btAssert(
+            $pageNoToken['status'] === 401 && str_contains($pageNoToken['body'], 'Access token required'),
+            'The HTML page requires the token too'
+        );
+
+        $login = $http('/?token=' . rawurlencode($authToken), 'GET', ['X-Better-Tinker-Token' => ''], null, false);
+        btAssert(
+            $login['status'] === 302 && str_contains($login['headers']['set-cookie'] ?? '', 'better_tinker_token='),
+            '?token= sets the session cookie and redirects'
+        );
+
+        $viaCookie = $http('/', 'GET', ['X-Better-Tinker-Token' => '', 'Cookie' => 'better_tinker_token=' . $authToken]);
+        btAssert($viaCookie['status'] === 200, 'The session cookie authenticates subsequent requests');
     }
 } finally {
     if (is_resource($serverProc)) {
@@ -779,6 +819,79 @@ PHP);
     btAssert($ttlMethod->invoke($ttlController, ['ok' => false], 'local') === 30, 'Failed introspection is cached 30s (backoff)');
 } finally {
     btRemoveDir($tmpIntroProject);
+}
+
+echo "\n22. Access Control Tests\n";
+$tmpAuth = sys_get_temp_dir() . '/bt_test_auth_' . bin2hex(random_bytes(4));
+$tmpAuthLoopback = $tmpAuth . '-loopback';
+try {
+    btAssert(
+        Auth::isLoopbackHost('127.0.0.1') && Auth::isLoopbackHost('localhost') && Auth::isLoopbackHost('::1') && Auth::isLoopbackHost(''),
+        'Loopback hosts need no token'
+    );
+    btAssert(
+        !Auth::isLoopbackHost('0.0.0.0') && !Auth::isLoopbackHost('192.168.1.10'),
+        'Non-loopback hosts require a token'
+    );
+
+    $auth = new Auth('0.0.0.0', $tmpAuth);
+    $token = $auth->token();
+    btAssert($auth->required(), 'Auth is required for a public bind');
+    btAssert(strlen($token) >= 32, 'A random token is generated');
+    clearstatcache();
+    btAssert((fileperms($tmpAuth . '/auth_token') & 0777) === 0600, 'Generated token file is 0600');
+
+    btAssert(!$auth->checkRequest([], [], []), 'Requests without a token are rejected');
+    btAssert($auth->checkRequest(['HTTP_X_BETTER_TINKER_TOKEN' => $token], [], []), 'Accepts the X-Better-Tinker-Token header');
+    btAssert($auth->checkRequest([], ['token' => $token], []), 'Accepts a query token');
+    btAssert($auth->checkRequest([], [], [Auth::COOKIE_NAME => $token]), 'Accepts the session cookie');
+    btAssert($auth->checkRequest(['HTTP_AUTHORIZATION' => 'Bearer ' . $token], [], []), 'Accepts a Bearer authorization header');
+    btAssert(!$auth->checkRequest(['HTTP_X_BETTER_TINKER_TOKEN' => 'wrong'], [], []), 'Rejects a wrong token');
+    btAssert(!$auth->checkRequest([], [], [Auth::COOKIE_NAME => '']), 'Rejects an empty cookie');
+
+    $authEnv = new Auth('0.0.0.0', $tmpAuth, 'explicit-token');
+    btAssert(
+        $authEnv->token() === 'explicit-token' && $authEnv->checkRequest(['HTTP_X_BETTER_TINKER_TOKEN' => 'explicit-token'], [], []),
+        'An explicit token overrides the generated one'
+    );
+
+    $authLoopback = new Auth('127.0.0.1', $tmpAuthLoopback);
+    btAssert(!$authLoopback->required() && $authLoopback->checkRequest([], [], []), 'Loopback requests are allowed without a token');
+    btAssert(!is_dir($tmpAuthLoopback) || !is_file($tmpAuthLoopback . '/auth_token'), 'No token file is created for loopback binds');
+} finally {
+    btRemoveDir($tmpAuth);
+    btRemoveDir($tmpAuthLoopback);
+}
+
+echo "\n23. Folder Browser Allowlist Tests\n";
+$tmpBrowse = sys_get_temp_dir() . '/bt_test_browse_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpBrowse . '/inside', 0775, true);
+    $browseController = new ApiController([
+        'storage_dir' => $tmpBrowse . '/storage',
+        'browse_roots' => $tmpBrowse,
+        'max_history_items' => 10,
+        'default_timeout_seconds' => 10,
+    ]);
+    $browseMethod = new ReflectionMethod(ApiController::class, 'browseFilesystem');
+    $browseMethod->setAccessible(true);
+
+    $inside = $browseMethod->invoke($browseController, ['path' => $tmpBrowse . '/inside']);
+    btAssert(($inside['ok'] ?? false) === true, 'Browses a directory inside the allowed roots');
+
+    $outside = $browseMethod->invoke($browseController, ['path' => sys_get_temp_dir()]);
+    btAssert(($outside['ok'] ?? true) === false, 'Refuses a directory outside the allowed roots');
+
+    $default = $browseMethod->invoke($browseController, []);
+    btAssert(
+        ($default['ok'] ?? false) === true && ($default['current'] ?? '') === realpath($tmpBrowse),
+        'Empty path defaults to the first browse root'
+    );
+
+    $rootParent = $browseMethod->invoke($browseController, ['path' => $tmpBrowse]);
+    btAssert(array_key_exists('parent', $rootParent) && $rootParent['parent'] === null, 'Parent is hidden above the browse root');
+} finally {
+    btRemoveDir($tmpBrowse);
 }
 
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";

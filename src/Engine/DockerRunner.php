@@ -154,12 +154,19 @@ final class DockerRunner
             $cmd[] = $workdir;
         }
 
+        // Let the payload record its own PID inside the container, so a cancel
+        // can terminate it there (killing the docker CLI client is not enough).
+        if ($runId !== null && preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $runId) === 1) {
+            $cmd[] = '-e';
+            $cmd[] = 'BETTER_TINKER_PID_FILE=' . LocalRunner::containerPidFile($runId);
+        }
+
         $cmd[] = $container;
         $cmd[] = $phpBinInContainer !== '' ? $phpBinInContainer : 'php';
         $cmd[] = '-d';
         $cmd[] = 'memory_limit=512M';
 
-        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $runId);
+        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $runId, $container);
     }
 
     /**

@@ -56,9 +56,12 @@ final class LocalRunner
      * Shared non-blocking process runner with timeout enforcement.
      *
      * @param array<int, string> $cmd
+     * @param string|null $container Docker container name when the command is a
+     *                              `docker exec`, so a cancel can also reach
+     *                              the process running inside it.
      * @return array<string, mixed>
      */
-    public static function runProcess(array $cmd, string $stdinPayload, string $cwd, int $timeoutSeconds, ?string $runId = null): array
+    public static function runProcess(array $cmd, string $stdinPayload, string $cwd, int $timeoutSeconds, ?string $runId = null, ?string $container = null): array
     {
         $descriptors = [
             0 => ['pipe', 'r'],
@@ -69,6 +72,9 @@ final class LocalRunner
         // $_ENV depends on variables_order and is often empty; getenv() reflects the real environment.
         $env = (getenv() ?: []) + $_ENV;
         $env['PATH'] = EnvFinder::enrichedPath();
+        // Only DockerRunner sets this, explicitly for the container: a stray
+        // value in the host environment must not make local runs write PID files.
+        unset($env['BETTER_TINKER_PID_FILE']);
 
         $process = @proc_open($cmd, $descriptors, $pipes, $cwd, $env);
         if (!is_resource($process)) {
@@ -84,14 +90,23 @@ final class LocalRunner
         if ($validRunId !== null) {
             $pidFile = self::pidFile($validRunId);
             $cancelFile = self::cancelFile($validRunId);
-            @unlink($cancelFile);
-            $initStatus = proc_get_status($process);
-            $childPid = (int) ($initStatus['pid'] ?? 0);
-            if ($childPid > 0) {
-                file_put_contents($pidFile, (string) $childPid, LOCK_EX);
-            }
-            if (!$initStatus['running']) {
-                $capturedExitCode = (int) $initStatus['exitcode'];
+            if ($pidFile === null || $cancelFile === null) {
+                $pidFile = null;
+                $cancelFile = null;
+            } else {
+                @unlink($cancelFile);
+                $initStatus = proc_get_status($process);
+                $childPid = (int) ($initStatus['pid'] ?? 0);
+                if ($childPid > 0) {
+                    self::writeRunMetadata($pidFile, [
+                        'pid' => $childPid,
+                        'container' => $container,
+                        'runId' => $validRunId,
+                    ]);
+                }
+                if (!$initStatus['running']) {
+                    $capturedExitCode = (int) $initStatus['exitcode'];
+                }
             }
         } else {
             $initStatus = proc_get_status($process);
@@ -277,19 +292,131 @@ final class LocalRunner
 
         $pidFile = self::pidFile($validRunId);
         $cancelFile = self::cancelFile($validRunId);
-        @file_put_contents($cancelFile, (string) time());
-        $pid = filter_var(@file_get_contents($pidFile), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if ($pid === false) {
+        if ($pidFile === null || $cancelFile === null) {
+            return false;
+        }
+
+        // The marker is what the executing process polls; write it first.
+        @file_put_contents($cancelFile, (string) time(), LOCK_EX);
+
+        $raw = (string) @file_get_contents($pidFile);
+        $metadata = json_decode($raw, true);
+        $pid = is_array($metadata) ? (int) ($metadata['pid'] ?? 0) : (int) $raw;
+        if ($pid <= 0) {
             @unlink($cancelFile);
             return false;
         }
 
-        if (function_exists('posix_kill')) {
-            @posix_kill($pid, 15);
-        } else {
-            @exec('kill -TERM ' . $pid . ' 2>/dev/null');
+        self::signalHostProcess($pid, 15);
+
+        // Killing the local `docker exec` client does not stop the PHP process
+        // inside the container: terminate it through the PID it wrote there.
+        $container = is_array($metadata) ? (string) ($metadata['container'] ?? '') : '';
+        if ($container !== '') {
+            self::terminateContainerProcess($container, $validRunId);
         }
+
+        // Wait briefly for the host-side process to exit so the answer is
+        // honest instead of fire-and-forget.
+        for ($i = 0; $i < 20; $i++) {
+            if (!self::processAlive($pid)) {
+                break;
+            }
+            usleep(50000);
+        }
+
         return true;
+    }
+
+    /**
+     * PID file written by the payload *inside* the container, so a cancel can
+     * terminate the real PHP process there (the docker CLI client is only a
+     * proxy). DockerRunner passes this path through `docker exec -e`.
+     */
+    public static function containerPidFile(string $runId): string
+    {
+        return '/tmp/better-tinker-run-' . $runId . '.pid';
+    }
+
+    private static function signalHostProcess(int $pid, int $signal): void
+    {
+        if ($pid <= 0) {
+            return;
+        }
+        if (function_exists('posix_kill')) {
+            @posix_kill($pid, $signal);
+            return;
+        }
+        @exec('kill -' . ($signal === 9 ? 'KILL' : 'TERM') . ' ' . $pid . ' 2>/dev/null');
+    }
+
+    private static function processAlive(int $pid): bool
+    {
+        if ($pid <= 0) {
+            return false;
+        }
+
+        $alive = function_exists('posix_kill') ? @posix_kill($pid, 0) : true;
+        if (!$alive || PHP_OS_FAMILY === 'Windows') {
+            return $alive;
+        }
+
+        // A zombie child still answers kill(0); treat it as terminated.
+        $stat = [];
+        $code = 1;
+        @exec('ps -o stat= -p ' . $pid . ' 2>/dev/null', $stat, $code);
+        if ($code !== 0) {
+            return $alive;
+        }
+
+        return !str_starts_with(trim((string) ($stat[0] ?? '')), 'Z');
+    }
+
+    /**
+     * Ask the process inside the container to exit via `docker exec`.
+     */
+    private static function terminateContainerProcess(string $container, string $runId): void
+    {
+        if (preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/', $container) !== 1) {
+            return;
+        }
+        $docker = EnvFinder::findDockerBinary();
+        if ($docker === null) {
+            return;
+        }
+
+        $exec = static function (string $args) use ($docker, $container): array {
+            $out = [];
+            $code = 1;
+            @exec(escapeshellarg($docker) . ' exec ' . escapeshellarg($container) . ' ' . $args . ' 2>/dev/null', $out, $code);
+
+            return [$out, $code];
+        };
+
+        $pidPath = escapeshellarg(self::containerPidFile($runId));
+        [$out, $code] = $exec('cat ' . $pidPath);
+        $containerPid = $code === 0 ? (int) trim((string) ($out[0] ?? '')) : 0;
+        if ($containerPid <= 0) {
+            return;
+        }
+
+        $exec('kill -TERM ' . $containerPid);
+        usleep(300000);
+        $exec('kill -KILL ' . $containerPid);
+        $exec('rm -f ' . $pidPath);
+    }
+
+    /**
+     * @param array<string, mixed> $metadata
+     */
+    private static function writeRunMetadata(string $pidFile, array $metadata): void
+    {
+        $json = json_encode($metadata, JSON_UNESCAPED_SLASHES);
+        if ($json === false || @file_put_contents($pidFile, $json, LOCK_EX) !== strlen($json)) {
+            @unlink($pidFile);
+            return;
+        }
+        @chmod($pidFile, 0600);
     }
 
     /**
@@ -346,14 +473,54 @@ final class LocalRunner
         return preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $trimmed) === 1 ? $trimmed : null;
     }
 
-    private static function pidFile(string $validRunId): string
+    private static function pidFile(string $validRunId): ?string
     {
-        return sys_get_temp_dir() . '/better-tinker-run-' . $validRunId . '.pid';
+        $dir = self::runDirectory();
+
+        return $dir === null ? null : $dir . DIRECTORY_SEPARATOR . $validRunId . '.pid';
     }
 
-    private static function cancelFile(string $validRunId): string
+    private static function cancelFile(string $validRunId): ?string
     {
-        return sys_get_temp_dir() . '/better-tinker-cancel-' . $validRunId;
+        $dir = self::runDirectory();
+
+        return $dir === null ? null : $dir . DIRECTORY_SEPARATOR . $validRunId . '.cancel';
+    }
+
+    /**
+     * Private per-user directory for PID/cancel files. Predictable names in the
+     * world-writable temp dir allowed symlink/squatting attacks; this directory
+     * is owned by the current user and not accessible by others. Returns null
+     * when that cannot be guaranteed (cancellation then degrades gracefully).
+     */
+    private static function runDirectory(): ?string
+    {
+        static $attempted = false;
+        static $dir = null;
+        if ($attempted) {
+            return $dir;
+        }
+        $attempted = true;
+
+        $suffix = function_exists('posix_geteuid')
+            ? (string) posix_geteuid()
+            : substr(sha1((string) (getenv('USER') ?: getenv('USERNAME') ?: 'default')), 0, 8);
+        $path = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'better-tinker-runs-' . $suffix;
+
+        if (!is_dir($path)) {
+            @mkdir($path, 0700, true);
+        }
+        $owned = !function_exists('posix_geteuid') || @fileowner($path) === posix_geteuid();
+        if ($owned) {
+            @chmod($path, 0700);
+        }
+        $perms = @fileperms($path);
+
+        if (!is_dir($path) || !$owned || $perms === false || ($perms & 0077) !== 0) {
+            return $dir = null;
+        }
+
+        return $dir = $path;
     }
 
     private function resolvePhpBinary(?string $requested): ?string
