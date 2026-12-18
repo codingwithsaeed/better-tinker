@@ -396,6 +396,7 @@ final class ApiController
                 'current' => $current,
                 'parent' => null,
                 'is_laravel' => false,
+                'shortcuts' => $this->browseShortcuts(),
                 'directories' => [],
             ];
         }
@@ -408,6 +409,7 @@ final class ApiController
                 'current' => $requested,
                 'parent' => ($parentDir !== $current && $this->isWithinBrowseRoots($parentDir)) ? $parentDir : null,
                 'is_laravel' => false,
+                'shortcuts' => $this->browseShortcuts(),
                 'directories' => [],
             ];
         }
@@ -440,7 +442,28 @@ final class ApiController
         });
 
         $currentIsLaravel = @is_file($current . '/artisan') && @is_file($current . '/composer.json');
+        $parent = dirname($current);
+        if ($parent === $current || !$this->isWithinBrowseRoots($parent)) {
+            $parent = null;
+        }
 
+        return [
+            'ok' => true,
+            'current' => $current,
+            'parent' => $parent,
+            'is_laravel' => $currentIsLaravel,
+            'shortcuts' => $this->browseShortcuts(),
+            'directories' => $dirs,
+        ];
+    }
+
+    /**
+     * Quick-jump folder chips constrained to the allowed browse roots.
+     *
+     * @return array<int, array{label: string, path: string}>
+     */
+    private function browseShortcuts(): array
+    {
         $shortcuts = [];
         $home = getenv('HOME') ?: '';
         // The install directory's parent is only meaningful for a local
@@ -466,20 +489,7 @@ final class ApiController
                 $shortcuts[] = $sc;
             }
         }
-
-        $parent = dirname($current);
-        if ($parent === $current || !$this->isWithinBrowseRoots($parent)) {
-            $parent = null;
-        }
-
-        return [
-            'ok' => true,
-            'current' => $current,
-            'parent' => $parent,
-            'is_laravel' => $currentIsLaravel,
-            'shortcuts' => $shortcuts,
-            'directories' => $dirs,
-        ];
+        return $shortcuts;
     }
 
     /**

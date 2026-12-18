@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#050608" />
   <meta name="description" content="Zero-dependency interactive PHP &amp; Laravel scratchpad studio for local and Docker environments." />
   <title>Better Tinker</title>
-  <link rel="stylesheet" href="/assets/style.css?v=9.6" />
+  <link rel="stylesheet" href="/assets/style.css?v=9.7" />
 </head>
 <body>
   <div id="app" class="studio-shell">
@@ -302,17 +302,26 @@
     </aside>
   </div>
 
-  <!-- VS Code Command Palette Modal (Cmd + K) -->
+  <!-- Command Palette Modal (Cmd + K) -->
   <div id="paletteModal" class="modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="modal palette-modal island">
       <div class="palette-input-wrap">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="9 18 15 12 9 6"></polyline>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
-        <input id="paletteInput" type="text" placeholder="Type a command or snippet name..." autocomplete="off" />
+        <input id="paletteInput" type="text" placeholder="Search commands, toggles, or recipes..." autocomplete="off" />
         <kbd class="mini-kbd">ESC</kbd>
       </div>
       <div id="paletteList" class="palette-list"></div>
+      <div class="palette-footer">
+        <span class="palette-hints">
+          <span><kbd class="mini-kbd">↑</kbd><kbd class="mini-kbd">↓</kbd> Navigate</span>
+          <span><kbd class="mini-kbd">↵</kbd> Run</span>
+          <span><kbd class="mini-kbd">ESC</kbd> Close</span>
+        </span>
+        <span id="paletteCount" class="palette-count"></span>
+      </div>
     </div>
   </div>
 
@@ -438,11 +447,11 @@
   <div id="dockerContainerMenu" class="field-select-menu" role="listbox" aria-labelledby="dockerContainerLabel" hidden></div>
   <div id="toast" class="toast" style="display:none;" role="status" aria-live="polite"></div>
 
-  <script src="/assets/vendor/monaco/vs/loader.js?v=9.6"></script>
-  <script src="/assets/monaco-setup.js?v=9.6"></script>
-  <script src="/assets/snippets.js?v=9.6"></script>
-  <script src="/assets/autocomplete.js?v=9.6"></script>
-  <script src="/assets/output.js?v=9.6"></script>
-  <script src="/assets/app.js?v=9.6"></script>
+  <script src="/assets/vendor/monaco/vs/loader.js?v=9.7"></script>
+  <script src="/assets/monaco-setup.js?v=9.7"></script>
+  <script src="/assets/snippets.js?v=9.7"></script>
+  <script src="/assets/autocomplete.js?v=9.7"></script>
+  <script src="/assets/output.js?v=9.7"></script>
+  <script src="/assets/app.js?v=9.7"></script>
 </body>
 </html>

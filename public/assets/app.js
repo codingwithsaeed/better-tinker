@@ -129,6 +129,7 @@
     paletteModal: $('paletteModal'),
     paletteInput: $('paletteInput'),
     paletteList: $('paletteList'),
+    paletteCount: $('paletteCount'),
     btnRollbackToggle: $('btnRollbackToggle'),
     btnAutoRunToggle: $('btnAutoRunToggle'),
     btnSplitToggle: $('btnSplitToggle'),
@@ -1077,8 +1078,8 @@
   // ---------------------------------------------------------------------------
   function buildPaletteCommands() {
     const cmds = [
-      { title: 'Run Code', sub: '⌘ + Enter', run: () => executeCode(false) },
-      { title: 'Run Selected Code', sub: '⌘ + ⇧ + Enter', run: executeSelectedCode },
+      { title: 'Run Code', sub: 'Execution', keys: ['⌘', 'Enter'], run: () => executeCode(false) },
+      { title: 'Run Selected Code', sub: 'Execution', keys: ['⌘', '⇧', 'Enter'], run: executeSelectedCode },
       { title: 'Switch Execution Environment (Local / Docker)', sub: 'Environment', run: () => openEnvModal() },
       { title: 'New Scratchpad Tab', sub: 'Tabs', run: () => addTab() },
       { title: 'Duplicate Active Tab', sub: 'Tabs', run: () => addTab(`${getActiveTab().title} (Copy)`, getEditorValue()) },
@@ -1111,8 +1112,9 @@
 
     for (const r of (window.BETTER_TINKER_RECIPES || [])) {
       cmds.push({
-        title: `Recipe: ${r.title}`,
+        title: r.title,
         sub: r.category || 'Snippet',
+        isRecipe: true,
         run: () => addTab(r.title, r.code)
       });
     }
@@ -1137,28 +1139,57 @@
 
   function filterPalette() {
     const q = els.paletteInput.value.trim().toLowerCase();
-    state.paletteItems = buildPaletteCommands().filter((c) =>
-      !q || `${c.title} ${c.sub}`.toLowerCase().includes(q)
-    );
+    state.paletteItems = buildPaletteCommands().filter((c) => {
+      if (!q) return true;
+      const haystack = `${c.isRecipe ? 'recipe ' : ''}${c.title} ${c.sub}`.toLowerCase();
+      return haystack.includes(q);
+    });
     state.paletteIndex = 0;
     renderPaletteList();
   }
 
+  function updatePaletteSelection(scrollIntoView = false) {
+    const items = els.paletteList.querySelectorAll('.palette-item');
+    items.forEach((node, idx) => {
+      node.classList.toggle('selected', idx === state.paletteIndex);
+    });
+    if (scrollIntoView) {
+      items[state.paletteIndex]?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
   function renderPaletteList() {
+    if (els.paletteCount) {
+      const n = state.paletteItems.length;
+      els.paletteCount.textContent = `${n} ${n === 1 ? 'item' : 'items'}`;
+    }
+
     if (!state.paletteItems.length) {
-      els.paletteList.innerHTML = `<div style="padding:14px;text-align:center;color:var(--fg-muted);">No matching commands</div>`;
+      els.paletteList.innerHTML = `<div style="padding:18px 14px;text-align:center;color:var(--fg-muted);">No matching commands</div>`;
       return;
     }
-    els.paletteList.innerHTML = state.paletteItems.map((item, idx) => `
-      <div class="palette-item ${idx === state.paletteIndex ? 'selected' : ''}" data-idx="${idx}">
-        <span>${escapeHtml(item.title)}</span>
-        <span class="palette-item-sub">${escapeHtml(item.sub)}</span>
-      </div>
-    `).join('');
+
+    els.paletteList.innerHTML = state.paletteItems.map((item, idx) => {
+      const meta = item.keys
+        ? `<span class="palette-item-keys">${item.keys.map((k) => `<kbd class="mini-kbd">${escapeHtml(k)}</kbd>`).join('')}</span>`
+        : `<span class="palette-item-tag${item.isRecipe ? ' recipe' : ''}">${escapeHtml(item.isRecipe ? `Recipe · ${item.sub}` : item.sub)}</span>`;
+      return `
+        <div class="palette-item${idx === state.paletteIndex ? ' selected' : ''}" data-idx="${idx}">
+          <span class="palette-item-title">${escapeHtml(item.title)}</span>
+          <span class="palette-item-meta">${meta}</span>
+        </div>
+      `;
+    }).join('');
 
     els.paletteList.querySelector('.palette-item.selected')?.scrollIntoView({ block: 'nearest' });
 
     els.paletteList.querySelectorAll('.palette-item').forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        const idx = Number(el.dataset.idx || 0);
+        if (idx === state.paletteIndex) return;
+        state.paletteIndex = idx;
+        updatePaletteSelection(false);
+      });
       el.addEventListener('click', () => {
         const item = state.paletteItems[Number(el.dataset.idx || 0)];
         closePalette(false);
@@ -2172,10 +2203,11 @@
       res = await api('/api/fs/browse', 'POST', { path: targetPath });
     } catch (err) {
       showToast(err?.message || 'Could not browse the filesystem');
-      return;
+      return false;
     }
     state.browserCurrentPath = res.current || targetPath || '/';
     state.browserParentPath = res.parent || null;
+    els.btnParentDir.disabled = !state.browserParentPath;
 
     if (syncInput) {
       els.manualPathInput.value = state.browserCurrentPath;
@@ -2183,7 +2215,9 @@
     els.browserCurrentPath.textContent = state.browserCurrentPath;
     els.browserLaravelBadge.style.display = res.is_laravel ? 'inline-block' : 'none';
 
-    els.folderShortcuts.innerHTML = (res.shortcuts || []).map((sc) =>
+    const shortcuts = res.shortcuts || [];
+    els.folderShortcuts.style.display = shortcuts.length ? 'flex' : 'none';
+    els.folderShortcuts.innerHTML = shortcuts.map((sc) =>
       `<button class="schema-chip sc-btn" data-path="${escapeHtml(sc.path)}" type="button">${escapeHtml(sc.label || sc.path)}</button>`
     ).join('');
     els.folderShortcuts.querySelectorAll('.sc-btn').forEach((b) => {
@@ -2192,7 +2226,7 @@
 
     if (!res.ok && res.error) {
       els.browserDirList.innerHTML = `<div style="padding:24px 16px;text-align:center;color:var(--fg-muted);">${escapeHtml(res.error)}</div>`;
-      return;
+      return false;
     }
 
     const folderSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
@@ -2218,6 +2252,7 @@
         applyLocalProject(btn.dataset.path);
       });
     });
+    return true;
   }
 
   async function applyLocalProject(path) {
@@ -2536,11 +2571,11 @@
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         state.paletteIndex = (state.paletteIndex + 1) % state.paletteItems.length;
-        renderPaletteList();
+        updatePaletteSelection(true);
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         state.paletteIndex = (state.paletteIndex - 1 + state.paletteItems.length) % state.paletteItems.length;
-        renderPaletteList();
+        updatePaletteSelection(true);
       } else if (e.key === 'Enter') {
         e.preventDefault();
         const chosen = state.paletteItems[state.paletteIndex];
@@ -2841,7 +2876,7 @@
     els.manualPathInput.addEventListener('input', () => {
       clearTimeout(pathInputTimer);
       const typed = els.manualPathInput.value.trim();
-      if (typed.startsWith('/')) {
+      if (typed.startsWith('/') || typed === '~' || typed.startsWith('~/')) {
         pathInputTimer = setTimeout(() => browseToPath(typed, false), 260);
       }
     });
@@ -2856,8 +2891,19 @@
     els.btnParentDir.addEventListener('click', () => {
       if (state.browserParentPath) browseToPath(state.browserParentPath, true);
     });
-    els.btnSelectCurrentDir.addEventListener('click', () => {
+    els.btnSelectCurrentDir.addEventListener('click', async () => {
       const target = els.manualPathInput.value.trim() || state.browserCurrentPath;
+      if (!target) {
+        showToast('Enter or select a folder path first');
+        return;
+      }
+      if (target.startsWith('~')) {
+        const browsed = await browseToPath(target, true);
+        if (browsed && state.browserCurrentPath) {
+          applyLocalProject(state.browserCurrentPath);
+        }
+        return;
+      }
       applyLocalProject(target);
     });
 
