@@ -85,8 +85,10 @@ final class LocalRunner
         $pidFile = null;
         $cancelFile = null;
         $cancelled = false;
-        $capturedExitCode = -1;
-        $childPid = 0;
+        $initStatus = proc_get_status($process);
+        $childPid = (int) ($initStatus['pid'] ?? 0);
+        $capturedExitCode = !$initStatus['running'] ? (int) $initStatus['exitcode'] : -1;
+
         if ($validRunId !== null) {
             $pidFile = self::pidFile($validRunId);
             $cancelFile = self::cancelFile($validRunId);
@@ -95,8 +97,6 @@ final class LocalRunner
                 $cancelFile = null;
             } else {
                 @unlink($cancelFile);
-                $initStatus = proc_get_status($process);
-                $childPid = (int) ($initStatus['pid'] ?? 0);
                 if ($childPid > 0) {
                     self::writeRunMetadata($pidFile, [
                         'pid' => $childPid,
@@ -104,13 +104,7 @@ final class LocalRunner
                         'runId' => $validRunId,
                     ]);
                 }
-                if (!$initStatus['running']) {
-                    $capturedExitCode = (int) $initStatus['exitcode'];
-                }
             }
-        } else {
-            $initStatus = proc_get_status($process);
-            $childPid = (int) ($initStatus['pid'] ?? 0);
         }
 
         // Stream stdin without blocking: a huge payload must not stall past the timeout.
@@ -209,6 +203,9 @@ final class LocalRunner
             if (strlen($stdout) + strlen($stderr) > $maxOutputBytes) {
                 $outputLimitExceeded = true;
                 self::terminateProcess($process, $childPid);
+                if ($container !== null && $container !== '' && $validRunId !== null) {
+                    self::terminateContainerProcess($container, $validRunId);
+                }
                 break;
             }
 
@@ -228,6 +225,9 @@ final class LocalRunner
             if (microtime(true) > $deadline) {
                 $timedOut = true;
                 self::terminateProcess($process, $childPid);
+                if ($container !== null && $container !== '' && $validRunId !== null) {
+                    self::terminateContainerProcess($container, $validRunId);
+                }
                 break;
             }
         }
@@ -378,25 +378,14 @@ final class LocalRunner
             return;
         }
 
-        $exec = static function (string $args) use ($docker, $container): array {
-            $out = [];
-            $code = 1;
-            @exec(escapeshellarg($docker) . ' exec ' . escapeshellarg($container) . ' ' . $args . ' 2>/dev/null', $out, $code);
-
-            return [$out, $code];
-        };
-
-        $pidPath = escapeshellarg(self::containerPidFile($runId));
-        [$out, $code] = $exec('cat ' . $pidPath);
-        $containerPid = $code === 0 ? (int) trim((string) ($out[0] ?? '')) : 0;
-        if ($containerPid <= 0) {
-            return;
-        }
-
-        $exec('kill -TERM ' . $containerPid);
-        usleep(300000);
-        $exec('kill -KILL ' . $containerPid);
-        $exec('rm -f ' . $pidPath);
+        $pidPath = self::containerPidFile($runId);
+        $script = 'p=$(cat "$1" 2>/dev/null); rm -f "$1"; case "$p" in ""|*[!0-9]*) exit 0;; esac; kill -TERM "$p" 2>/dev/null; sleep 0.3 2>/dev/null || sleep 1; kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true';
+        $cmd = escapeshellarg($docker)
+            . ' exec ' . escapeshellarg($container)
+            . ' sh -c ' . escapeshellarg($script)
+            . ' _ ' . escapeshellarg($pidPath)
+            . ' 2>/dev/null';
+        @exec($cmd);
     }
 
     /**

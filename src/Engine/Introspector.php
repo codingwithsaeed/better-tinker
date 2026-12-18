@@ -119,9 +119,9 @@ final class Introspector
             [$appDigest, $appCount] = self::scanDigest([$path . '/app', $path . '/src'], ['php']);
 
             // Laravel wiring that can change without app/ changing: bootstrap,
-            // routes, config, migrations/seeders, views and lang files.
+            // routes, config and migrations/seeders (views are not introspected).
             [$supportDigest, $supportCount] = self::scanDigest(
-                [$path . '/bootstrap', $path . '/routes', $path . '/config', $path . '/database', $path . '/resources'],
+                [$path . '/bootstrap', $path . '/routes', $path . '/config', $path . '/database'],
                 ['php', 'json', 'yaml', 'yml', 'env']
             );
 

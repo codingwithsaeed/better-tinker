@@ -154,11 +154,15 @@ final class DockerRunner
             $cmd[] = $workdir;
         }
 
+        $effectiveRunId = ($runId === null || trim($runId) === '')
+            ? ('dkr_' . bin2hex(random_bytes(8)))
+            : $runId;
+
         // Let the payload record its own PID inside the container, so a cancel
-        // can terminate it there (killing the docker CLI client is not enough).
-        if ($runId !== null && preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $runId) === 1) {
+        // or timeout can terminate it there (killing the docker CLI client is not enough).
+        if (preg_match('/^[a-zA-Z0-9_-]{4,64}$/', $effectiveRunId) === 1) {
             $cmd[] = '-e';
-            $cmd[] = 'BETTER_TINKER_PID_FILE=' . LocalRunner::containerPidFile($runId);
+            $cmd[] = 'BETTER_TINKER_PID_FILE=' . LocalRunner::containerPidFile($effectiveRunId);
         }
 
         $cmd[] = $container;
@@ -166,7 +170,7 @@ final class DockerRunner
         $cmd[] = '-d';
         $cmd[] = 'memory_limit=512M';
 
-        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $runId, $container);
+        return LocalRunner::runProcess($cmd, $phpPayload, sys_get_temp_dir(), $timeout ?? $this->defaultTimeout, $effectiveRunId, $container);
     }
 
     /**

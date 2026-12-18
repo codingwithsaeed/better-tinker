@@ -159,6 +159,30 @@ final class Cache
                 @unlink($file);
             }
         }
+
+        // Remove stale orphaned per-key lock files once their cache entry is gone.
+        foreach (glob(self::directory() . '/*.json.lock') ?: [] as $lockFile) {
+            if (preg_match('/-[0-9a-f]{12}\.json\.lock$/', basename($lockFile)) !== 1) {
+                continue;
+            }
+            $jsonFile = substr($lockFile, 0, -5);
+            if (is_file($jsonFile)) {
+                continue;
+            }
+            $mtime = @filemtime($lockFile);
+            if ($mtime === false || $mtime >= $now - 60) {
+                continue;
+            }
+            $handle = @fopen($lockFile, 'c');
+            if ($handle === false) {
+                continue;
+            }
+            if (@flock($handle, LOCK_EX | LOCK_NB)) {
+                @unlink($lockFile);
+                @flock($handle, LOCK_UN);
+            }
+            @fclose($handle);
+        }
     }
 
     private static function path(string $key): string

@@ -207,7 +207,7 @@
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
       // Browsers reject keepalive bodies larger than 64 KiB.
-      if (keepalive && opts.body.length < 60000) opts.keepalive = true;
+      if (keepalive && new Blob([opts.body]).size < 60000) opts.keepalive = true;
     } else if (keepalive) {
       opts.keepalive = true;
     }
@@ -2107,7 +2107,10 @@
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (!openModal.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -2642,13 +2645,16 @@
       // explicit playground choice is not overridden on reload.
       const defaults = res.defaults || {};
       if (!st.defaults_seeded && (defaults.projectPath || defaults.dockerContainer)) {
-        if (defaults.projectPath) {
-          state.preferences.projectPath = defaults.projectPath;
-          state.preferences.driver = 'local';
-        }
-        if (defaults.dockerContainer) {
-          state.preferences.dockerContainer = defaults.dockerContainer;
-          state.preferences.driver = 'docker';
+        const hasConfiguredTarget = Boolean(state.preferences.projectPath || state.preferences.dockerContainer);
+        if (!hasConfiguredTarget) {
+          if (defaults.projectPath) {
+            state.preferences.projectPath = defaults.projectPath;
+            state.preferences.driver = 'local';
+          }
+          if (defaults.dockerContainer) {
+            state.preferences.dockerContainer = defaults.dockerContainer;
+            state.preferences.driver = 'docker';
+          }
         }
         state.defaultsSeeded = true;
         scheduleSave();

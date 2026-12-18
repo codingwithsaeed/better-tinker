@@ -124,19 +124,19 @@ final class Storage
      */
     private function applyChanges(array $current, array $changes): array
     {
-        if (array_key_exists('tabs', $changes)) {
+        if (array_key_exists('tabs', $changes) || !empty($changes['removedTabIds'])) {
             $current['tabs'] = $this->mergeEntities(
                 is_array($current['tabs'] ?? null) ? $current['tabs'] : [],
-                $changes['tabs'],
+                $changes['tabs'] ?? [],
                 (array) ($changes['removedTabIds'] ?? []),
                 false
             );
         }
 
-        if (array_key_exists('savedSnippets', $changes)) {
+        if (array_key_exists('savedSnippets', $changes) || !empty($changes['removedSnippetIds'])) {
             $current['savedSnippets'] = $this->mergeEntities(
                 is_array($current['savedSnippets'] ?? null) ? $current['savedSnippets'] : [],
-                $changes['savedSnippets'],
+                $changes['savedSnippets'] ?? [],
                 (array) ($changes['removedSnippetIds'] ?? []),
                 true
             );

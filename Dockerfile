@@ -16,6 +16,7 @@ RUN apk add --no-cache \
         bcmath \
         intl \
         mbstring \
+        opcache \
         pcntl \
         pdo_mysql \
         pdo_pgsql \

@@ -204,6 +204,13 @@ btAssert(
     'LocalRunner captures child exit code 7 before proc_close()'
 );
 
+$execNoRunId = LocalRunner::runProcess([PHP_BINARY, '-r', 'exit(9);'], '', sys_get_temp_dir(), 10, null);
+btAssert(
+    ($execNoRunId['ok'] ?? true) === false
+    && str_contains((string) ($execNoRunId['exception']['message'] ?? ''), 'exited with code 9'),
+    'LocalRunner::runProcess captures fast exit code 9 even when runId is null'
+);
+
 echo "\n6. DockerRunner Input Validation Tests\n";
 $docker = new DockerRunner();
 foreach ([
@@ -362,8 +369,19 @@ try {
     // One expired and one live real cache entry.
     $expiredEntry = $tmpCache . '/docker-available-abc-0123456789ab.json';
     $liveEntry = $tmpCache . '/docker-containers-def-fedcba987654.json';
+    $staleOrphanLock = $tmpCache . '/introspection-old-0123456789ab.json.lock';
+    $freshOrphanLock = $tmpCache . '/introspection-new-abcdef012345.json.lock';
+    $liveEntryLock = $tmpCache . '/docker-containers-def-fedcba987654.json.lock';
+    $stateLock = $tmpCache . '/studio_state.json.lock';
     file_put_contents($expiredEntry, json_encode(['expires' => time() - 10, 'value' => true]));
     file_put_contents($liveEntry, json_encode(['expires' => time() + 600, 'value' => []]));
+    file_put_contents($staleOrphanLock, '');
+    touch($staleOrphanLock, time() - 120);
+    file_put_contents($freshOrphanLock, '');
+    file_put_contents($liveEntryLock, '');
+    touch($liveEntryLock, time() - 120);
+    file_put_contents($stateLock, '');
+    touch($stateLock, time() - 120);
 
     Cache::prune();
 
@@ -372,6 +390,10 @@ try {
     btAssert(is_file($tmpCache . '/notes.json'), 'Cache::prune() keeps unrelated JSON files');
     btAssert(!is_file($expiredEntry), 'Cache::prune() removes expired cache entries');
     btAssert(is_file($liveEntry), 'Cache::prune() keeps live cache entries');
+    btAssert(!is_file($staleOrphanLock), 'Cache::prune() removes stale orphaned cache lock files');
+    btAssert(is_file($freshOrphanLock), 'Cache::prune() keeps fresh orphaned cache lock files');
+    btAssert(is_file($liveEntryLock), 'Cache::prune() keeps lock files for live cache entries');
+    btAssert(is_file($stateLock), 'Cache::prune() keeps non-cache lock files like studio_state.json.lock');
 } finally {
     btRemoveDir($tmpCache);
 }
@@ -501,6 +523,16 @@ try {
         'Removes a deleted tab without touching the others'
     );
 
+    $store->save(['changes' => [
+        'tabs' => [['id' => 'tab-3', 'title' => 'C', 'code' => '<?php // c', 'updatedAt' => 3000]],
+    ]]);
+    $store->save(['changes' => ['removedTabIds' => ['tab-1']]]);
+    $afterRemovedOnly = $store->load();
+    btAssert(
+        count($afterRemovedOnly['tabs']) === 1 && $afterRemovedOnly['tabs'][0]['id'] === 'tab-3',
+        'Removes a deleted tab even when changes omits the tabs array'
+    );
+
     $store->save(['changes' => ['defaultsSeeded' => true]]);
     btAssert($store->load()['defaults_seeded'] === true, 'Persists the one-way defaultsSeeded marker');
 } finally {
@@ -586,7 +618,7 @@ try {
     }
 
     if (!$ready) {
-        $skipped += 20;
+        $skipped += 25;
         echo "  [SKIP] PHP built-in server could not start; skipping HTTP integration tests\n";
     } else {
         $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null, bool $follow = true) use ($serverPort, $authToken): array {
@@ -679,7 +711,40 @@ try {
         );
 
         $unauthorized = $http('/api/status', 'GET', ['X-Better-Tinker-Token' => '']);
-        btAssert($unauthorized['status'] === 401, 'GET /api/status requires the token on non-loopback binds');
+        $unauthJson = json_decode($unauthorized['body'], true);
+        btAssert(
+            $unauthorized['status'] === 401
+            && str_starts_with($unauthorized['headers']['content-type'] ?? '', 'application/json')
+            && is_array($unauthJson)
+            && ($unauthJson['ok'] ?? true) === false,
+            'GET /api/status returns JSON 401 on non-loopback binds'
+        );
+
+        $queryApiStatus = $http('/api/status?token=' . rawurlencode($authToken), 'GET', ['X-Better-Tinker-Token' => ''], null, false);
+        $queryApiStatusBody = json_decode($queryApiStatus['body'], true);
+        btAssert(
+            $queryApiStatus['status'] === 200 && ($queryApiStatusBody['ok'] ?? false) === true,
+            'GET /api/status?token= authenticates directly without redirecting'
+        );
+
+        $queryApiExec = $http(
+            '/api/execute?token=' . rawurlencode($authToken),
+            'POST',
+            ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1', 'X-Better-Tinker-Token' => ''],
+            (string) json_encode(['code' => "\n\n<?php\n\$a = 7; //?\n\$a", 'recordHistory' => false]),
+            false
+        );
+        $queryApiExecBody = json_decode($queryApiExec['body'], true);
+        btAssert(
+            $queryApiExec['status'] === 200
+            && ($queryApiExecBody['ok'] ?? false) === true
+            && ($queryApiExecBody['result'] ?? null) === 7,
+            'POST /api/execute?token= authenticates directly without redirecting'
+        );
+        btAssert(
+            ($queryApiExecBody['magic'][0]['line'] ?? null) === 4,
+            'POST /api/execute preserves leading blank lines for //? line numbers'
+        );
 
         $wrongToken = $http('/api/status', 'GET', ['X-Better-Tinker-Token' => 'wrong-token']);
         btAssert($wrongToken['status'] === 401, 'A wrong token is rejected');
@@ -694,6 +759,13 @@ try {
         btAssert(
             $login['status'] === 302 && str_contains($login['headers']['set-cookie'] ?? '', 'better_tinker_token='),
             '?token= sets the session cookie and redirects'
+        );
+
+        $evilRedirect = $http('//evil.com/?token=' . rawurlencode($authToken), 'GET', ['X-Better-Tinker-Token' => ''], null, false);
+        $evilLoc = $evilRedirect['headers']['location'] ?? '';
+        btAssert(
+            $evilRedirect['status'] === 302 && str_starts_with($evilLoc, '/') && !str_starts_with($evilLoc, '//'),
+            '?token= normalizes leading slashes in redirect Location'
         );
 
         $viaCookie = $http('/', 'GET', ['X-Better-Tinker-Token' => '', 'Cookie' => 'better_tinker_token=' . $authToken]);
@@ -872,6 +944,31 @@ try {
     $authLoopback = new Auth('127.0.0.1', $tmpAuthLoopback);
     btAssert(!$authLoopback->required() && $authLoopback->checkRequest([], [], []), 'Loopback requests are allowed without a token');
     btAssert(!is_dir($tmpAuthLoopback) || !is_file($tmpAuthLoopback . '/auth_token'), 'No token file is created for loopback binds');
+
+    $tmpAuthConcurrent = $tmpAuth . '-concurrent';
+    $authWorker = "require 'src/Support/Auth.php'; echo (new BetterTinker\\Support\\Auth('0.0.0.0', \$argv[1]))->token();";
+    $authProcs = [];
+    $authPipes = [];
+    for ($i = 0; $i < 2; $i++) {
+        $p = [];
+        $authProcs[$i] = proc_open([PHP_BINARY, '-r', $authWorker, $tmpAuthConcurrent], [1 => ['pipe', 'w']], $p, $rootDir);
+        $authPipes[$i] = $p[1] ?? null;
+    }
+    $workerTokens = [];
+    foreach ($authProcs as $i => $ap) {
+        $workerTokens[] = is_resource($authPipes[$i]) ? trim((string) stream_get_contents($authPipes[$i])) : '';
+        if (is_resource($authPipes[$i])) {
+            fclose($authPipes[$i]);
+        }
+        proc_close($ap);
+    }
+    clearstatcache();
+    btAssert(
+        strlen($workerTokens[0] ?? '') >= 32 && $workerTokens[0] === ($workerTokens[1] ?? ''),
+        'Concurrent Auth initialization generates a single shared token'
+    );
+    btAssert((fileperms($tmpAuthConcurrent . '/auth_token') & 0777) === 0600, 'Concurrent Auth token file is 0600');
+    btRemoveDir($tmpAuthConcurrent);
 } finally {
     btRemoveDir($tmpAuth);
     btRemoveDir($tmpAuthLoopback);
@@ -892,9 +989,37 @@ try {
 
     $inside = $browseMethod->invoke($browseController, ['path' => $tmpBrowse . '/inside']);
     btAssert(($inside['ok'] ?? false) === true, 'Browses a directory inside the allowed roots');
+    foreach ($inside['shortcuts'] ?? [] as $sc) {
+        $scPath = realpath((string) ($sc['path'] ?? ''));
+        $scRoot = realpath($tmpBrowse);
+        btAssert(
+            $scPath !== false && $scRoot !== false && ($scPath === $scRoot || str_starts_with($scPath, $scRoot . DIRECTORY_SEPARATOR)),
+            'Shortcut stays within allowed browse_roots: ' . ($sc['label'] ?? 'unknown')
+        );
+    }
 
     $outside = $browseMethod->invoke($browseController, ['path' => sys_get_temp_dir()]);
-    btAssert(($outside['ok'] ?? true) === false, 'Refuses a directory outside the allowed roots');
+    $outsideMissing = $browseMethod->invoke($browseController, ['path' => sys_get_temp_dir() . '/bt-no-such-dir-' . bin2hex(random_bytes(4))]);
+    btAssert(
+        ($outside['ok'] ?? true) === false && array_key_exists('parent', $outside) && $outside['parent'] === null,
+        'Refuses an existing directory outside allowed roots'
+    );
+    btAssert(
+        ($outsideMissing['ok'] ?? true) === false
+        && array_key_exists('parent', $outsideMissing)
+        && $outsideMissing['parent'] === null
+        && ($outsideMissing['error'] ?? '') === ($outside['error'] ?? ''),
+        'Refuses nonexistent path outside roots identically without existence leak'
+    );
+
+    $outsideTraversal = $browseMethod->invoke($browseController, ['path' => $tmpBrowse . '/nonexistent/../../etc/nonexistent']);
+    btAssert(
+        ($outsideTraversal['ok'] ?? true) === false
+        && array_key_exists('parent', $outsideTraversal)
+        && $outsideTraversal['parent'] === null
+        && ($outsideTraversal['error'] ?? '') === ($outside['error'] ?? ''),
+        'Refuses traversal via nonexistent intermediate directory outside roots'
+    );
 
     $default = $browseMethod->invoke($browseController, []);
     btAssert(

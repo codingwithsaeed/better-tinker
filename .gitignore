@@ -1,5 +1,7 @@
 /storage/*.json
 /storage/*.lock
+/storage/*.tmp.*
+/storage/auth_token
 /storage/cache/
 /storage/http-cache/
 !/storage/.gitkeep

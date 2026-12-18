@@ -361,23 +361,24 @@ final class ApiController
         $real = @realpath($requested);
         $current = ($real !== false && is_dir($real)) ? $real : $requested;
 
-        if (!@is_dir($current) || !@is_readable($current)) {
-            return [
-                'ok' => false,
-                'error' => 'Directory does not exist or is not readable: ' . $requested,
-                'current' => $requested,
-                'parent' => dirname($requested),
-                'is_laravel' => false,
-                'directories' => [],
-            ];
-        }
-
-        if (!$this->isWithinBrowseRoots($current)) {
+        if (!$this->isPathWithinBrowseRoots($current)) {
             return [
                 'ok' => false,
                 'error' => 'Directory is outside the allowed browse roots. Set BETTER_TINKER_BROWSE_ROOTS to allow it.',
                 'current' => $current,
                 'parent' => null,
+                'is_laravel' => false,
+                'directories' => [],
+            ];
+        }
+
+        if (!@is_dir($current) || !@is_readable($current)) {
+            $parentDir = dirname($current);
+            return [
+                'ok' => false,
+                'error' => 'Directory does not exist or is not readable: ' . $requested,
+                'current' => $requested,
+                'parent' => ($parentDir !== $current && $this->isWithinBrowseRoots($parentDir)) ? $parentDir : null,
                 'is_laravel' => false,
                 'directories' => [],
             ];
@@ -428,7 +429,12 @@ final class ApiController
             ['label' => 'Herd', 'path' => $home !== '' ? ($home . '/Herd') : ''],
             ['label' => 'Sites', 'path' => $home !== '' ? ($home . '/Sites') : ''],
         ] as $sc) {
-            if ($sc['path'] !== '' && @is_dir($sc['path']) && @is_readable($sc['path'])) {
+            if (
+                $sc['path'] !== ''
+                && @is_dir($sc['path'])
+                && @is_readable($sc['path'])
+                && $this->isWithinBrowseRoots($sc['path'])
+            ) {
                 $shortcuts[] = $sc;
             }
         }
@@ -486,6 +492,64 @@ final class ApiController
         }
 
         return array_keys($resolved);
+    }
+
+    private function isPathWithinBrowseRoots(string $path): bool
+    {
+        if ($path === '') {
+            return false;
+        }
+
+        $real = @realpath($path);
+        if ($real !== false) {
+            return $this->isWithinBrowseRoots($real);
+        }
+
+        $probe = $this->normalizeLogicalPath($path);
+        if ($probe === '') {
+            return false;
+        }
+
+        while (true) {
+            $ancestorReal = @realpath($probe);
+            if ($ancestorReal !== false) {
+                return $this->isWithinBrowseRoots($ancestorReal);
+            }
+            $parent = dirname($probe);
+            if ($parent === $probe || $parent === '') {
+                return false;
+            }
+            $probe = $parent;
+        }
+    }
+
+    private function normalizeLogicalPath(string $path): string
+    {
+        $path = str_replace('\\', '/', $path);
+        if ($path === '') {
+            return '';
+        }
+        if (!str_starts_with($path, '/')) {
+            $cwd = getcwd();
+            if ($cwd === false || $cwd === '') {
+                return '';
+            }
+            $path = rtrim(str_replace('\\', '/', $cwd), '/') . '/' . $path;
+        }
+
+        $stack = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($stack);
+                continue;
+            }
+            $stack[] = $segment;
+        }
+
+        return '/' . implode('/', $stack);
     }
 
     private function isWithinBrowseRoots(string $path): bool
@@ -602,7 +666,7 @@ final class ApiController
             throw new \InvalidArgumentException('Invalid runId.');
         }
         $runId = $runId === '' ? null : $runId;
-        $code = $this->stringField($body, 'code');
+        $code = $this->stringField($body, 'code', '', false);
         $driver = $this->driverField($body);
         $projectPath = $this->stringField($body, 'projectPath');
         $phpBinary = $this->stringField($body, 'phpBinary');
@@ -731,7 +795,7 @@ final class ApiController
      *
      * @param array<string, mixed> $body
      */
-    private function stringField(array $body, string $key, string $default = ''): string
+    private function stringField(array $body, string $key, string $default = '', bool $trim = true): string
     {
         if (!array_key_exists($key, $body) || $body[$key] === null) {
             return $default;
@@ -742,7 +806,7 @@ final class ApiController
             throw new \InvalidArgumentException(sprintf('Field "%s" must be a string.', $key));
         }
 
-        return trim((string) $value);
+        return $trim ? trim((string) $value) : (string) $value;
     }
 
     /**
@@ -833,7 +897,9 @@ final class ApiController
             throw new \LengthException('Request body too large.');
         }
 
-        $raw = file_get_contents('php://input');
+        $raw = $maxBytes > 0
+            ? file_get_contents('php://input', false, null, 0, $maxBytes + 1)
+            : file_get_contents('php://input');
         if ($raw === false || trim($raw) === '') {
             return [];
         }

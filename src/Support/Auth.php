@@ -93,24 +93,46 @@ final class Auth
             return $existing;
         }
 
-        $token = bin2hex(random_bytes(32));
-        $tmp = $file . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
-        if (@file_put_contents($tmp, $token, LOCK_EX) === strlen($token) && @rename($tmp, $file)) {
-            @chmod($file, 0600);
-        } else {
-            @unlink($tmp);
-            @file_put_contents($file, $token, LOCK_EX);
-            @chmod($file, 0600);
+        $lockFile = $file . '.lock';
+        $handle = @fopen($lockFile, 'c');
+        if ($handle !== false) {
+            @chmod($lockFile, 0600);
+            @flock($handle, LOCK_EX);
         }
 
-        // Two workers may race to create the token: the file is authoritative.
-        $final = trim((string) @file_get_contents($file));
-        $final = $final !== '' ? $final : $token;
-        if (PHP_SAPI !== 'cli') {
-            error_log('[better-tinker] Access token for non-loopback bind: ' . $final);
-            error_log('[better-tinker] Open http://<host>:<port>/?token=<token> once to set the session cookie.');
-        }
+        try {
+            clearstatcache(true, $file);
+            $existing = is_file($file) ? trim((string) @file_get_contents($file)) : '';
+            if ($existing !== '') {
+                return $existing;
+            }
 
-        return $final;
+            $token = bin2hex(random_bytes(32));
+            $tmp = $file . '.tmp.' . getmypid() . '.' . bin2hex(random_bytes(3));
+            @touch($tmp);
+            @chmod($tmp, 0600);
+            if (@file_put_contents($tmp, $token, LOCK_EX) === strlen($token) && @rename($tmp, $file)) {
+                @chmod($file, 0600);
+            } else {
+                @unlink($tmp);
+                @touch($file);
+                @chmod($file, 0600);
+                @file_put_contents($file, $token, LOCK_EX);
+            }
+
+            $final = trim((string) @file_get_contents($file));
+            $final = $final !== '' ? $final : $token;
+            if (PHP_SAPI !== 'cli') {
+                error_log('[better-tinker] Access token for non-loopback bind: ' . $final);
+                error_log('[better-tinker] Open http://<host>:<port>/?token=<token> once to set the session cookie.');
+            }
+
+            return $final;
+        } finally {
+            if ($handle !== false) {
+                @flock($handle, LOCK_UN);
+                @fclose($handle);
+            }
+        }
     }
 }

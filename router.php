@@ -26,6 +26,13 @@ header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: frame-ancestors 'none'");
 
 $config = require __DIR__ . '/config/config.php';
+
+if (str_starts_with($uri, '/api/')) {
+    $controller = new \BetterTinker\Http\ApiController($config);
+    $controller->handle($method, $uri);
+    return true;
+}
+
 $auth = new \BetterTinker\Support\Auth(
     (string) ($config['host'] ?? '127.0.0.1'),
     (string) ($config['storage_dir'] ?? (__DIR__ . '/storage')),
@@ -33,9 +40,9 @@ $auth = new \BetterTinker\Support\Auth(
 );
 
 if ($auth->required()) {
-    // A valid ?token=... sets the session cookie once and redirects to a clean URL.
+    // A valid GET ?token=... sets the session cookie once and redirects to a clean URL.
     $queryToken = (string) ($_GET['token'] ?? '');
-    if ($queryToken !== '' && $auth->checkRequest([], ['token' => $queryToken], [])) {
+    if ($method === 'GET' && $queryToken !== '' && $auth->checkRequest([], ['token' => $queryToken], [])) {
         setcookie(\BetterTinker\Support\Auth::COOKIE_NAME, $queryToken, [
             'expires' => 0,
             'path' => '/',
@@ -44,7 +51,8 @@ if ($auth->required()) {
         ]);
         $remaining = $_GET;
         unset($remaining['token']);
-        $location = $uri . ($remaining !== [] ? '?' . http_build_query($remaining) : '');
+        $safeUri = '/' . ltrim($uri, '/');
+        $location = $safeUri . ($remaining !== [] ? '?' . http_build_query($remaining) : '');
         header('Location: ' . $location, true, 302);
         return true;
     }
@@ -69,12 +77,6 @@ if ($auth->required()) {
 HTML;
         return true;
     }
-}
-
-if (str_starts_with($uri, '/api/')) {
-    $controller = new \BetterTinker\Http\ApiController($config);
-    $controller->handle($method, $uri);
-    return true;
 }
 
 /**

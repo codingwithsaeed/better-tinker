@@ -78,7 +78,7 @@ case "$HOST" in
         chmod 700 "$STORAGE_DIR" 2>/dev/null || true
       fi
       if [[ ! -s "$TOKEN_FILE" ]]; then
-        php -r 'echo bin2hex(random_bytes(32));' > "$TOKEN_FILE"
+        (umask 077 && php -r 'echo bin2hex(random_bytes(32));' > "$TOKEN_FILE")
         chmod 600 "$TOKEN_FILE" 2>/dev/null || true
       fi
       TOKEN="$(cat "$TOKEN_FILE")"
@@ -100,10 +100,14 @@ fi
 printf '\n'
 
 if [[ "$OPEN_BROWSER" -eq 1 ]] && [[ ! -f "/.dockerenv" ]]; then
+  OPEN_URL="$URL"
+  if [[ -n "$TOKEN" ]]; then
+    OPEN_URL="${URL}/?token=${TOKEN}"
+  fi
   if command -v open >/dev/null 2>&1; then
-    (sleep 0.6 && open "$URL") >/dev/null 2>&1 &
+    (sleep 0.6 && open "$OPEN_URL") >/dev/null 2>&1 &
   elif command -v xdg-open >/dev/null 2>&1; then
-    (sleep 0.6 && xdg-open "$URL") >/dev/null 2>&1 &
+    (sleep 0.6 && xdg-open "$OPEN_URL") >/dev/null 2>&1 &
   fi
 fi
 
