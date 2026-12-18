@@ -1,4 +1,8 @@
 <p align="center">
+  <strong>English</strong> · <a href="README.fa.md">فارسی (Persian)</a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
@@ -24,6 +28,7 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   - **Local Driver**: Auto-discovers PHP binaries (Homebrew, Herd, system PHP) and bootstraps `vendor/autoload.php` + `bootstrap/app.php`.
   - **Docker Driver**: Executes seamlessly inside running containers via `docker exec -i`.
   - **Dockerized Sidecar Ready**: Ships with `Dockerfile`, `docker-compose.yml`, and `docker-compose.sidecar.yml` to run alongside any Dockerized Laravel stack.
+- **Fast & Cached Architecture**: Caches PHP binary and Docker container probes, fingerprints project introspection with single-flight locking, serves `/api/symbols` and static assets with `ETag`/`304` and gzip caching, memoizes Monaco completion indexes, and runs the built-in PHP server with multiple workers.
 - **Inline Magic Comments (`//?`)**: Append `//?` to any line to inspect intermediate values and loop hit counts directly inline next to your code.
 - **100% Offline Monaco Editor**: Vendored Monaco Editor (`v0.52.2`) with custom PHP Monarch grammar (including double-quoted string interpolation highlighting), Dark/Light Islands themes, and zero runtime CDN dependency.
 - **Context-Aware PHP & Laravel IntelliSense**:
@@ -31,13 +36,13 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   - Instant `Model::`, `Enum::`, `Facade::`, and `$model->` / fluent chain completions.
   - String-literal completions inside `where('...')` (table columns), `with('...')` (relations & nested dot relations), `DB::table('...')` (tables), `config('...')`, and `route('...')`.
   - Automatic `use` import insertion for project classes and enums.
-- **Execution controls**: Run a selection with its top-level `use` imports, or click **Stop** to cancel the active execution through `POST /api/cancel`.
-- **Result inspector**: Search keys and values in return and dump trees. Switch list-like Collections and arrays of records to Table view, including loaded Eloquent relations. Copy structured results as JSON or export tabular rows as CSV.
-- **Monaco hover and schema refresh**: Hover over models, enums, and PHP functions for details. Refresh the project schema from the workspace after changing your app.
+- **Execution Controls**: Run selected code with its top-level `use` imports, trigger **Live** auto-run as you type, or click **Stop** to cancel an active execution through `POST /api/cancel`.
+- **Result Inspector**: Search keys and values in return and dump trees. Switch list-like Collections and arrays of records to **Table** view, including loaded Eloquent relations. Copy structured results as JSON or export tabular rows as CSV.
+- **Monaco Hover & Schema Refresh**: Hover over models, enums, and PHP functions for details, and click **Refresh** in the **Models** inspector tab after changing your workspace schema.
 - **SQL Query Profiler & N+1 Detector**: Captures executed SQL queries with bound parameters interpolated, execution time in milliseconds, and duplicate query warnings. Filter by SQL text, **Duplicate**, or **Slow >50ms**.
 - **Safe Transaction Sandbox (`Rollback`)**: Wraps execution in `DB::beginTransaction()` and rolls back automatically at shutdown so you can test writes safely.
-- **Local-First Security**: `127.0.0.1` default Docker port binding, `X-Better-Tinker` + same-origin validation on mutating `/api/*` endpoints, and atomic JSON state persistence.
-- **Islands UI & Multi-Tab Workspace**: Dark/Light themes, horizontal/vertical split layout, Command Palette (`Cmd + K`), saved snippets library, and execution history. Double-click a tab to rename it inline, middle-click to close it, or choose **Duplicate Active Tab** in the palette. Export and import snippets as JSON.
+- **Local-First Security**: Frictionless on `127.0.0.1` by default, while automatically enforcing token auth (`BETTER_TINKER_TOKEN` / `storage/auth_token`) + `SameSite=Strict` cookie on non-loopback or Docker binds, `X-Better-Tinker` + same-origin validation on mutating `/api/*` endpoints, browse root confinement, and atomic JSON state persistence.
+- **Islands UI & Multi-Tab Workspace**: Dark/Light themes, responsive horizontal/vertical split layout across desktop and narrow viewports, redesigned Islands Command Palette (`Cmd + K`) with keycaps and recipes, custom accessible Environment dropdowns and local folder browser (`~` expansion & shortcut chips), About dialog (click the top-left brand icon), saved snippets library with JSON import/export, and execution history. Double-click a tab to rename it inline, middle-click to close it, or choose **Duplicate Active Tab** in the palette.
 
 ## Preview
 
@@ -46,6 +51,19 @@ Write PHP or Eloquent code, inspect return trees, evaluate inline magic comments
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshot-light.png">
   <img src="docs/assets/screenshot-light.png" alt="Better Tinker workspace with the code editor and result inspector" width="100%">
 </picture>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Command Palette (<code>⌘ + K</code>)</strong><br><br>
+      <img src="docs/assets/screenshot-palette.png" alt="Better Tinker Islands Command Palette" width="100%">
+    </td>
+    <td width="50%" align="center">
+      <strong>Execution Environment</strong><br><br>
+      <img src="docs/assets/screenshot-env.png" alt="Better Tinker Execution Environment modal" width="100%">
+    </td>
+  </tr>
+</table>
 
 ## Quick Start (Local CLI)
 
@@ -117,26 +135,34 @@ Copy the service block from `docker-compose.sidecar.yml` into your Laravel proje
 
 ```text
 better-tinker/
-├── bin/better-tinker          # CLI server launcher
+├── bin/better-tinker          # CLI server launcher (multi-worker built-in PHP server)
 ├── config/config.php          # Studio configuration & env overrides
 ├── docs/assets/               # README banners, screenshots, and social preview
 ├── public/                    # Zero-build Islands Web UI & IntelliSense engine
+│   ├── index.html             # App shell & modals (Palette, Environment, Snippet, About)
 │   ├── favicon.svg            # Browser mark
 │   └── assets/
+│       ├── app.js             # Studio state, tabs, modals, and execution controller
+│       ├── autocomplete.js    # Context-aware PHP & Laravel IntelliSense engine
 │       ├── brand/             # Master mark and theme-specific wordmarks
-│       ├── monaco-setup.js    # PHP language, themes, and hover providers
-│       └── output.js          # Result trees, tabular exports, and SQL filters
+│       ├── monaco-setup.js    # PHP language, Islands themes, and hover providers
+│       ├── output.js          # Result trees, tabular exports, and SQL filters
+│       ├── snippets.js        # Built-in recipes for Command Palette
+│       ├── style.css          # Islands Dark/Light styling & responsive layout
+│       └── vendor/monaco/     # Vendored offline Monaco Editor
 ├── .github/
 │   ├── ISSUE_TEMPLATE/        # Bug reports and feature requests
 │   ├── PULL_REQUEST_TEMPLATE.md
 │   └── workflows/ci.yml       # Continuous integration checks
 ├── CONTRIBUTING.md            # Development and contribution guide
-├── router.php                 # Built-in PHP server router & PSR-4 autoloader
+├── README.md                  # English documentation
+├── README.fa.md               # Persian (فارسی) documentation
+├── router.php                 # Built-in PHP server router, auth gate & ETag/gzip assets
 ├── src/
 │   ├── Engine/                # AST/Token transformer, Introspector, Local & Docker runners
 │   ├── Http/                  # JSON API controller
-│   └── Support/               # Binary discovery & local state storage
-├── tests/run.php              # Zero-dependency PHP & syntax test suite
+│   └── Support/               # Auth, Cache, EnvFinder, HTTP validators & Storage
+├── tests/run.php              # Zero-dependency PHP, HTTP & JS syntax test suite
 ├── Dockerfile                 # Container image definition
 ├── docker-compose.yml         # Standalone Docker setup
 └── docker-compose.sidecar.yml # Sidecar template for Laravel projects
@@ -153,6 +179,10 @@ php tests/run.php
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, architecture guidelines, and checks before opening a pull request.
+
+## Author
+
+Created by **Saeed Ahmadi** ([@codingwithsaeed](https://github.com/codingwithsaeed)) · [github.com/codingwithsaeed/better-tinker](https://github.com/codingwithsaeed/better-tinker).
 
 ## License
 
