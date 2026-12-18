@@ -16,6 +16,7 @@
   const state = {
     rev: 0,
     loaded: false,
+    defaultsSeeded: false,
     tabs: [],
     activeTabId: 'tab-1',
     savedSnippets: [],
@@ -1332,17 +1333,18 @@
 
     // Per-entity timestamps let the server drop a late-arriving older save.
     const stamp = Date.now();
-    return {
-      baseRev: state.rev,
-      changes: {
-        tabs: changedTabs.map((tab) => ({ ...tab, updatedAt: stamp })),
-        removedTabIds,
-        activeTabId: state.activeTabId,
-        savedSnippets: changedSnippets.map((snippet) => ({ ...snippet, updatedAt: stamp })),
-        removedSnippetIds,
-        preferences
-      }
+    const changes = {
+      tabs: changedTabs.map((tab) => ({ ...tab, updatedAt: stamp })),
+      removedTabIds,
+      activeTabId: state.activeTabId,
+      savedSnippets: changedSnippets.map((snippet) => ({ ...snippet, updatedAt: stamp })),
+      removedSnippetIds,
+      preferences
     };
+    // Idempotent one-way marker: defaults were applied, never apply them again.
+    if (state.defaultsSeeded) changes.defaultsSeeded = true;
+
+    return { baseRev: state.rev, changes };
   }
 
   function scheduleSave() {
@@ -2634,6 +2636,23 @@
       // already has, so only genuine changes are sent.
       resetSaveBaseline();
       state.loaded = true;
+
+      // Launcher/container defaults are applied exactly once, through the
+      // normal save path: GET /api/status stays side-effect free and an
+      // explicit playground choice is not overridden on reload.
+      const defaults = res.defaults || {};
+      if (!st.defaults_seeded && (defaults.projectPath || defaults.dockerContainer)) {
+        if (defaults.projectPath) {
+          state.preferences.projectPath = defaults.projectPath;
+          state.preferences.driver = 'local';
+        }
+        if (defaults.dockerContainer) {
+          state.preferences.dockerContainer = defaults.dockerContainer;
+          state.preferences.driver = 'docker';
+        }
+        state.defaultsSeeded = true;
+        scheduleSave();
+      }
 
       await introspectTarget();
     } catch (err) {

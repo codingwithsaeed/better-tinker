@@ -160,6 +160,11 @@ final class Storage
             }
         }
 
+        // One-way marker: environment defaults were applied once.
+        if (!empty($changes['defaultsSeeded'])) {
+            $current['defaults_seeded'] = true;
+        }
+
         return $current;
     }
 
@@ -266,6 +271,7 @@ final class Storage
     {
         return [
             'rev' => 0,
+            'defaults_seeded' => false,
             'activeTabId' => 'tab-1',
             'tabs' => [
                 [

@@ -139,28 +139,19 @@ final class ApiController
         if ($defaultPath === '' && is_dir('/workspace') && is_file('/workspace/artisan')) {
             $defaultPath = '/workspace';
         }
+        $defaultContainer = (string) ($this->config['default_docker_container'] ?? '');
 
-        // One-time defaults are a best-effort migration: a read-only storage
-        // directory must never break the status endpoint.
-        try {
-            if (empty($state['preferences']['projectPath']) && $defaultPath !== '' && is_dir($defaultPath)) {
-                $state['preferences']['projectPath'] = $defaultPath;
-                $state['preferences']['driver'] = 'local';
-                $state = $this->storage->save(['preferences' => $state['preferences']]);
-            }
-
-            $defaultContainer = (string) ($this->config['default_docker_container'] ?? '');
-            if (empty($state['preferences']['dockerContainer']) && $defaultContainer !== '') {
-                $state['preferences']['dockerContainer'] = $defaultContainer;
-                $state['preferences']['driver'] = 'docker';
-                $state = $this->storage->save(['preferences' => $state['preferences']]);
-            }
-        } catch (\RuntimeException $e) {
-            // Keep serving the in-memory state.
-        }
+        // A GET must not write: hand the defaults to the client, which applies
+        // them once through the normal state save (and marks them seeded, so a
+        // user who explicitly switches to the playground is not overridden).
+        $state['defaults_seeded'] = (bool) ($state['defaults_seeded'] ?? false);
 
         return [
             'ok' => true,
+            'defaults' => [
+                'projectPath' => $defaultPath !== '' && is_dir($defaultPath) ? $defaultPath : '',
+                'dockerContainer' => $defaultContainer,
+            ],
             'app' => [
                 'name' => $this->config['app_name'] ?? 'Better Tinker',
                 'version' => $this->config['version'] ?? '1.0.0',

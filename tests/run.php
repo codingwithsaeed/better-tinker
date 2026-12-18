@@ -500,6 +500,9 @@ try {
         count($afterDelete['tabs']) === 1 && $afterDelete['tabs'][0]['id'] === 'tab-1',
         'Removes a deleted tab without touching the others'
     );
+
+    $store->save(['changes' => ['defaultsSeeded' => true]]);
+    btAssert($store->load()['defaults_seeded'] === true, 'Persists the one-way defaultsSeeded marker');
 } finally {
     btRemoveDir($tmpState);
 }
@@ -559,6 +562,7 @@ try {
     // gate without opening a real non-loopback socket in tests.
     $serverEnv['BETTER_TINKER_HOST'] = '0.0.0.0';
     $serverEnv['BETTER_TINKER_TOKEN'] = $authToken;
+    $serverEnv['BETTER_TINKER_DEFAULT_PATH'] = $rootDir;
     $serverEnv['BETTER_TINKER_PORT'] = (string) $serverPort;
     $serverProc = @proc_open(
         [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-S', '127.0.0.1:' . $serverPort, '-t', $rootDir . '/public', $rootDir . '/router.php'],
@@ -582,7 +586,7 @@ try {
     }
 
     if (!$ready) {
-        $skipped += 17;
+        $skipped += 20;
         echo "  [SKIP] PHP built-in server could not start; skipping HTTP integration tests\n";
     } else {
         $http = static function (string $path, string $method = 'GET', array $headers = [], ?string $body = null, bool $follow = true) use ($serverPort, $authToken): array {
@@ -620,8 +624,11 @@ try {
         };
 
         $status = $http('/api/status');
+        $statusBody = json_decode($status['body'], true);
         btAssert($status['status'] === 200, 'GET /api/status returns 200');
         btAssert(($status['headers']['x-content-type-options'] ?? '') === 'nosniff', 'API responses set X-Content-Type-Options');
+        btAssert(($statusBody['defaults']['projectPath'] ?? '') === $rootDir, 'GET /api/status returns default environment hints');
+        btAssert(!is_file($serverStorage . '/studio_state.json'), 'GET /api/status does not write state');
 
         $symbols = $http('/api/symbols');
         $etag = $symbols['headers']['etag'] ?? '';
@@ -655,6 +662,13 @@ try {
         btAssert(
             $patch['status'] === 200 && ($patchBody['state']['preferences']['theme'] ?? '') === 'light',
             'PATCH save persists a preference change'
+        );
+
+        $seed = $http('/api/state', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], '{"changes":{"defaultsSeeded":true}}');
+        $stateOnDisk = json_decode((string) @file_get_contents($serverStorage . '/studio_state.json'), true);
+        btAssert(
+            $seed['status'] === 200 && ($stateOnDisk['defaults_seeded'] ?? false) === true,
+            'defaultsSeeded marker is persisted through the API'
         );
 
         $intro = $http('/api/introspect', 'POST', ['Content-Type' => 'application/json', 'X-Better-Tinker' => '1'], (string) json_encode(['driver' => 'local', 'projectPath' => $rootDir]));
