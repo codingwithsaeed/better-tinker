@@ -1102,8 +1102,21 @@ btAssert(($closeTagExec['ok'] ?? false) === true && ($closeTagExec['result'] ?? 
 $upperOpenExec = $runCode("<?PHP\n40 + 2");
 btAssert(($upperOpenExec['ok'] ?? false) === true && ($upperOpenExec['result'] ?? null) === 42, 'Handles uppercase <?PHP open tag');
 
-$finalClassExec = $runCode("<?php\nfinal readonly class RegBox {\n    public function val(): int { return 99; }\n}\n(new RegBox())->val()");
-btAssert(($finalClassExec['ok'] ?? false) === true && ($finalClassExec['result'] ?? null) === 99, 'Handles final readonly class followed by expression');
+$finalReadonlySrc = "<?php\nfinal readonly class RegBox {\n    public function val(): int { return 99; }\n}\n(new RegBox())->val()";
+if (PHP_VERSION_ID >= 80200) {
+    $finalClassExec = $runCode($finalReadonlySrc);
+    btAssert(($finalClassExec['ok'] ?? false) === true && ($finalClassExec['result'] ?? null) === 99, 'Handles final readonly class followed by expression');
+} else {
+    $finalClassTr = $transformer->transform($finalReadonlySrc, true);
+    $finalClassExec = $runCode("<?php\nfinal class RegBox {\n    public readonly int \$v;\n    public function __construct() { \$this->v = 99; }\n    public function val(): int { return \$this->v; }\n}\n(new RegBox())->val()");
+    btAssert(
+        !str_contains($finalClassTr['body'], 'return final')
+        && str_contains($finalClassTr['body'], 'return (new RegBox())->val()')
+        && ($finalClassExec['ok'] ?? false) === true
+        && ($finalClassExec['result'] ?? null) === 99,
+        'Handles final readonly class transform and PHP 8.1 readonly property execution'
+    );
+}
 
 $altSwitchExec = $runCode("<?php\n\$v = 2;\nswitch (\$v) {\n    case 2:\n        \$res = 22; //?\n        break;\n}\n\$res");
 btAssert(($altSwitchExec['ok'] ?? false) === true && ($altSwitchExec['result'] ?? null) === 22 && ($altSwitchExec['magic'][0]['line'] ?? 0) === 5, 'Supports case: label followed by //?');

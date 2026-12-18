@@ -566,7 +566,18 @@ if (\$__bt_laravel_booted && class_exists('Illuminate\\\\Support\\\\Facades\\\\D
         'exception' => \$__bt_exception,
     ];
 
-    fwrite(STDOUT, "\\n{$startMarker}\\n" . json_encode(\$payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\\n{$endMarker}\\n");
+    \$__bt_out = "\\n{$startMarker}\\n" . json_encode(\$payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\\n{$endMarker}\\n";
+    if (defined('STDOUT') && is_resource(STDOUT)) {
+        fwrite(STDOUT, \$__bt_out);
+    } else {
+        \$__bt_stdout = @fopen('php://stdout', 'wb');
+        if (is_resource(\$__bt_stdout)) {
+            fwrite(\$__bt_stdout, \$__bt_out);
+            fclose(\$__bt_stdout);
+        } else {
+            echo \$__bt_out;
+        }
+    }
 };
 
 register_shutdown_function(\$__bt_emit);
