@@ -9,6 +9,8 @@
 storage/*.json
 storage/*.lock
 storage/*.tmp.*
+storage/cache
+storage/http-cache
 
 # Dependencies & build artifacts
 vendor

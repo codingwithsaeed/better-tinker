@@ -17,12 +17,8 @@ final class Cache
         self::$directory = rtrim($dir, '/\\');
     }
 
-    public static function get(string $key, int $ttl): mixed
+    public static function get(string $key): mixed
     {
-        if ($ttl <= 0) {
-            return null;
-        }
-
         $path = self::path($key);
         if (!is_file($path)) {
             return null;
@@ -80,7 +76,7 @@ final class Cache
      */
     public static function remember(string $key, int $ttl, callable $producer): mixed
     {
-        $cached = self::get($key, $ttl);
+        $cached = self::get($key);
         if ($cached !== null) {
             return $cached;
         }
@@ -100,6 +96,12 @@ final class Cache
     {
         $now = time();
         foreach (glob(self::directory() . '/*.json') ?: [] as $file) {
+            // Never touch files this class did not write: cache entries are
+            // always "<key>-<12 hex chars>.json". The directory may also hold
+            // user state (studio_state.json, php_symbols_*.json, ...).
+            if (preg_match('/-[0-9a-f]{12}\.json$/', basename($file)) !== 1) {
+                continue;
+            }
             $raw = @file_get_contents($file);
             $entry = $raw !== false ? json_decode($raw, true) : null;
             if (!is_array($entry) || (int) ($entry['expires'] ?? 0) < $now) {

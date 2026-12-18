@@ -1,4 +1,7 @@
 /storage/*.json
+/storage/*.lock
+/storage/cache/
+/storage/http-cache/
 !/storage/.gitkeep
 /vendor/
 .DS_Store

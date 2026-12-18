@@ -89,6 +89,10 @@ final class Introspector
     {
         $driver = (string) ($target['driver'] ?? 'local');
         if ($driver === 'docker') {
+            // The container filesystem is not stat()ed from here: this key only
+            // covers the target identity. Code changes inside the container are
+            // picked up when the introspection cache TTL (10 minutes) expires,
+            // or immediately when the user clicks Refresh (refresh=1).
             return md5(implode('|', [
                 'docker',
                 (string) ($target['dockerContainer'] ?? ''),
@@ -108,31 +112,74 @@ final class Introspector
                 }
             }
 
-            $count = 0;
-            $appDir = $path . '/app';
-            if (is_dir($appDir)) {
-                try {
-                    $it = new \RecursiveIteratorIterator(
-                        new \RecursiveDirectoryIterator($appDir, \FilesystemIterator::SKIP_DOTS)
-                    );
-                    foreach ($it as $file) {
-                        if ($file->isFile() && $file->getExtension() === 'php') {
-                            $maxMtime = max($maxMtime, (int) $file->getMTime());
-                            if (++$count >= 500) {
-                                break;
-                            }
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    // Unreadable subtree: fingerprint on what we have.
-                }
-            }
+            // app/ is the main source of models and services.
+            [$appMtime, $appCount] = self::newestMtime([$path . '/app'], ['php'], 800);
+            $maxMtime = max($maxMtime, $appMtime);
+
+            // Laravel wiring that can change without app/ changing: routes,
+            // config, migrations/seeders, views and lang files.
+            [$supportMtime] = self::newestMtime(
+                [$path . '/routes', $path . '/config', $path . '/database', $path . '/resources'],
+                ['php', 'blade.php', 'json', 'yaml', 'yml', 'env'],
+                1200
+            );
+            $maxMtime = max($maxMtime, $supportMtime);
 
             $parts[] = (string) $maxMtime;
-            $parts[] = (string) $count;
+            $parts[] = (string) $appCount;
         }
 
         return md5(implode('|', $parts));
+    }
+
+    /**
+     * Newest mtime among matching files in the given directories. Paths are
+     * sorted before the cap is applied, so the result is deterministic no
+     * matter what order the filesystem enumerates files in.
+     *
+     * @param array<int, string> $dirs
+     * @param array<int, string> $extensions suffixes without the leading dot
+     * @return array{int, int} [max mtime, number of files considered]
+     */
+    private static function newestMtime(array $dirs, array $extensions, int $limit): array
+    {
+        $paths = [];
+        foreach ($dirs as $dir) {
+            if ($dir === '' || !is_dir($dir)) {
+                continue;
+            }
+            try {
+                $it = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+                );
+                foreach ($it as $file) {
+                    if (!$file->isFile()) {
+                        continue;
+                    }
+                    $name = $file->getFilename();
+                    foreach ($extensions as $ext) {
+                        if (str_ends_with($name, '.' . $ext)) {
+                            $paths[] = $file->getPathname();
+                            break;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Unreadable subtree: fingerprint on what we have.
+            }
+        }
+
+        sort($paths, SORT_STRING);
+        if (count($paths) > $limit) {
+            $paths = array_slice($paths, 0, $limit);
+        }
+
+        $maxMtime = 0;
+        foreach ($paths as $filePath) {
+            $maxMtime = max($maxMtime, (int) @filemtime($filePath));
+        }
+
+        return [$maxMtime, count($paths)];
     }
 
     private function buildIntrospectionScript(string $explicitCwd): string

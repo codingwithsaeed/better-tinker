@@ -102,6 +102,7 @@ final class LocalRunner
         stream_set_blocking($pipes[0], false);
         $stdinOffset = 0;
         $stdinLength = strlen($stdinPayload);
+        $zeroWrites = 0;
         if ($stdinLength === 0) {
             fclose($pipes[0]);
         }
@@ -165,7 +166,7 @@ final class LocalRunner
 
                 foreach ($write as $stream) {
                     $written = @fwrite($stream, substr($stdinPayload, $stdinOffset, 65536));
-                    if ($written === false || $written === 0) {
+                    if ($written === false || feof($stream)) {
                         // Child stopped consuming input; close our end and keep reading its output.
                         if (is_resource($pipes[0])) {
                             fclose($pipes[0]);
@@ -173,6 +174,21 @@ final class LocalRunner
                         $stdinOffset = $stdinLength;
                         break;
                     }
+                    if ($written === 0) {
+                        // EAGAIN on a non-blocking pipe is not EOF: the child is
+                        // just slow to consume. A closed pipe keeps reporting
+                        // writable, so bail out after sustained zero writes.
+                        if (++$zeroWrites >= 100) {
+                            if (is_resource($pipes[0])) {
+                                fclose($pipes[0]);
+                            }
+                            $stdinOffset = $stdinLength;
+                            break;
+                        }
+                        usleep(1000);
+                        continue;
+                    }
+                    $zeroWrites = 0;
                     $stdinOffset += $written;
                     if ($stdinOffset >= $stdinLength) {
                         if (is_resource($pipes[0])) {
@@ -290,16 +306,35 @@ final class LocalRunner
             @exec('pkill -TERM -P ' . $pid . ' 2>/dev/null');
         }
 
-        if (function_exists('posix_kill') && function_exists('posix_getpgid')) {
+        $signalGroup = static function (int $signal) use ($pid): void {
+            if (!function_exists('posix_kill') || !function_exists('posix_getpgid')) {
+                return;
+            }
             $childPgid = @posix_getpgid($pid);
             $ownPgid = @posix_getpgid(getmypid());
             // Never signal our own process group: only when the child leads a separate one.
             if ($childPgid !== false && $ownPgid !== false && $childPgid !== $ownPgid) {
-                @posix_kill(-$childPgid, 15);
+                @posix_kill(-$childPgid, $signal);
             }
+        };
+        $signalGroup(15);
+
+        // Give the child a short window to clean up (flush output, close files)
+        // before escalating to SIGKILL.
+        $graceEnds = microtime(true) + 0.3;
+        while (microtime(true) < $graceEnds) {
+            $status = @proc_get_status($process);
+            if (!($status['running'] ?? false)) {
+                return;
+            }
+            usleep(20000);
         }
 
         @proc_terminate($process, 9);
+        if ($pid > 0 && PHP_OS_FAMILY !== 'Windows') {
+            @exec('pkill -KILL -P ' . $pid . ' 2>/dev/null');
+        }
+        $signalGroup(9);
     }
 
     private static function normalizeRunId(?string $runId): ?string

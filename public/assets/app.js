@@ -819,7 +819,7 @@
       { title: 'Insert Magic Comment (//?) on Current Line', sub: 'Editor', run: () => els.btnInsertMagic.click() },
       { title: 'Save Current Code as Snippet', sub: 'Snippets', run: () => els.btnSaveSnippet.click() },
       { title: 'Open Snippets & Execution History', sub: 'Library', run: () => els.btnLibraryToggle.click() },
-      { title: 'Refresh Project Models & IntelliSense', sub: 'Laravel', run: () => introspectTarget(true) },
+      { title: 'Refresh Project Models & IntelliSense', sub: 'Laravel', run: () => introspectTarget(true, true) },
       { title: 'Clear Output Panel', sub: 'Output', run: () => clearOutput() }
     ];
 
@@ -1437,7 +1437,7 @@
       : name;
   }
 
-  async function introspectTarget(notify = false) {
+  async function introspectTarget(notify = false, refresh = false) {
     const isDocker = state.preferences.driver === 'docker';
     if ((isDocker && !state.preferences.dockerContainer) || (!isDocker && !state.preferences.projectPath)) {
       state.introspection = { is_laravel: false, models: [], enums: [], classes: [], facades: {}, tables: [], config_keys: [], routes: [], laravel_version: null };
@@ -1453,7 +1453,8 @@
         projectPath: state.preferences.projectPath,
         phpBinary: state.preferences.phpBinary,
         dockerContainer: state.preferences.dockerContainer,
-        dockerWorkdir: state.preferences.dockerWorkdir
+        dockerWorkdir: state.preferences.dockerWorkdir,
+        refresh
       });
       if (info.error) throw new Error(info.error);
       state.introspection = info;
@@ -1615,7 +1616,8 @@
   }
 
   async function refreshContainersList() {
-    const res = await api('/api/containers');
+    // Explicit user refresh: bypass the short server-side container cache.
+    const res = await api('/api/containers?refresh=1');
     state.dockerAvailable = Boolean(res.available);
     state.containers = res.containers || [];
     els.dockerContainerSelect.innerHTML = state.containers.length
@@ -2083,7 +2085,7 @@
       }
       button.disabled = true;
       try {
-        const refreshed = await introspectTarget(false);
+        const refreshed = await introspectTarget(false, true);
         showToast(refreshed ? 'Project schema refreshed' : 'Project schema refresh failed');
       } finally {
         button.disabled = false;
@@ -2273,11 +2275,17 @@
     state.phpBinaries = res.php_binaries || [];
     state.phpSymbols = { functions: [], classes: [], constants: [] };
     // The symbol table is large; fetch it lazily so the first paint is not blocked.
+    const symbolsUnavailable = (err) => {
+      // Do not fail silently: without symbols autocomplete is heavily limited.
+      console.warn('Symbol table unavailable, autocomplete will be limited:', err);
+      showToast('IntelliSense symbols unavailable - autocomplete is limited');
+    };
     api('/api/symbols')
       .then((symbols) => {
         if (symbols && symbols.php_symbols) state.phpSymbols = symbols.php_symbols;
+        else symbolsUnavailable(symbols);
       })
-      .catch(() => {});
+      .catch(symbolsUnavailable);
     state.dockerAvailable = Boolean(res.docker?.available);
     state.containers = res.docker?.containers || [];
 

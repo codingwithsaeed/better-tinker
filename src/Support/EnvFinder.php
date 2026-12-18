@@ -29,11 +29,15 @@ final class EnvFinder
         /** @var array<int, array{path: string, version: string, label: string}> $found */
         $found = Cache::remember($key, self::BINARY_CACHE_TTL, static fn(): array => self::discoverPhpBinaries());
 
-        // A cached path may have been uninstalled in the meantime; fall back to a fresh scan.
-        if ($found !== [] && !is_executable($found[0]['path'])) {
-            Cache::forget($key);
-            $found = self::discoverPhpBinaries();
-            Cache::set($key, $found, self::BINARY_CACHE_TTL);
+        // A cached path may have been uninstalled in the meantime; if any entry
+        // is no longer executable, discard the whole list and re-discover.
+        foreach ($found as $binary) {
+            if (!is_executable($binary['path'])) {
+                Cache::forget($key);
+                $found = self::discoverPhpBinaries();
+                Cache::set($key, $found, self::BINARY_CACHE_TTL);
+                break;
+            }
         }
 
         return $found;

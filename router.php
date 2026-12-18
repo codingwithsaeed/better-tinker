@@ -43,7 +43,7 @@ $serveStatic = static function (string $file): bool {
     $ifNoneMatch = trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
     $ifModifiedSince = (string) ($_SERVER['HTTP_IF_MODIFIED_SINCE'] ?? '');
     $notModified = $ifNoneMatch !== ''
-        ? $ifNoneMatch === $etag
+        ? \BetterTinker\Support\Http::etagMatches($ifNoneMatch, $etag)
         : ($ifModifiedSince !== '' && $mtime <= (strtotime($ifModifiedSince) ?: 0));
 
     if ($notModified) {
@@ -70,17 +70,45 @@ $serveStatic = static function (string $file): bool {
     $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''));
     $compressible = in_array($ext, ['html', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'map'], true);
     if ($compressible && $size > 1024 && str_contains($accept, 'gzip') && function_exists('gzencode')) {
-        $body = @file_get_contents($file);
-        if ($body !== false) {
-            $compressed = gzencode($body, 6);
+        // Cache compressed assets on disk: re-gzipping ~2MB of Monaco on every
+        // request is wasted CPU. The key includes mtime+size, so edits miss.
+        $cacheDir = rtrim(getenv('BETTER_TINKER_STORAGE_DIR') ?: (__DIR__ . '/storage'), '/') . '/http-cache';
+        $gzPath = $cacheDir . '/' . sha1($file . '|' . $mtime . '|' . $size) . '.gz';
+        $compressed = is_file($gzPath) ? @file_get_contents($gzPath) : false;
+
+        if ($compressed === false) {
+            $body = @file_get_contents($file);
+            $compressed = $body !== false ? gzencode($body, 6) : false;
             if ($compressed !== false) {
-                header('Content-Encoding: gzip');
-                echo $compressed;
-                return true;
+                if (!is_dir($cacheDir) && !@mkdir($cacheDir, 0775, true) && !is_dir($cacheDir)) {
+                    // Fall through: serve the compressed bytes without caching.
+                } else {
+                    $tmp = $gzPath . '.tmp.' . getmypid();
+                    if (@file_put_contents($tmp, $compressed) === strlen($compressed) && @rename($tmp, $gzPath)) {
+                        // Opportunistically drop stale variants of edited assets.
+                        if (random_int(1, 20) === 1) {
+                            foreach (glob($cacheDir . '/*.gz') ?: [] as $stale) {
+                                if (@filemtime($stale) < time() - 86400) {
+                                    @unlink($stale);
+                                }
+                            }
+                        }
+                    } else {
+                        @unlink($tmp);
+                    }
+                }
             }
+        }
+
+        if ($compressed !== false) {
+            header('Content-Encoding: gzip');
+            header('Content-Length: ' . strlen($compressed));
+            echo $compressed;
+            return true;
         }
     }
 
+    header('Content-Length: ' . $size);
     readfile($file);
     return true;
 };

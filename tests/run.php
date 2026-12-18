@@ -23,9 +23,12 @@ spl_autoload_register(static function (string $class) use ($rootDir): void {
 
 use BetterTinker\Engine\CodeTransformer;
 use BetterTinker\Engine\DockerRunner;
+use BetterTinker\Engine\Introspector;
 use BetterTinker\Engine\LocalRunner;
 use BetterTinker\Engine\PayloadGenerator;
 use BetterTinker\Http\ApiController;
+use BetterTinker\Support\Cache;
+use BetterTinker\Support\Http;
 use BetterTinker\Support\Storage;
 
 $passed = 0;
@@ -325,6 +328,109 @@ if (is_resource($worker)) {
     btAssert(($result['exception']['message'] ?? null) === 'Execution cancelled by user.', 'Reports cancellation message');
     clearstatcache();
     btAssert(!file_exists($pidFile) && !file_exists($cancelFile), 'Runner removes PID file and cancellation marker');
+}
+
+echo "\n10. HTTP ETag Matching Tests\n";
+btAssert(Http::etagMatches('W/"abc-123"', 'W/"abc-123"'), 'Matches identical weak ETags');
+btAssert(Http::etagMatches('"abc-123"', 'W/"abc-123"'), 'Weak comparison ignores the W/ prefix');
+btAssert(Http::etagMatches('"other", W/"abc-123"', 'W/"abc-123"'), 'Matches one tag in a comma-separated list');
+btAssert(Http::etagMatches('*', 'W/"abc-123"'), 'Matches the * wildcard');
+btAssert(!Http::etagMatches('"other"', 'W/"abc-123"'), 'Rejects non-matching ETags');
+btAssert(!Http::etagMatches('', 'W/"abc-123"'), 'Rejects an empty header');
+
+echo "\n11. Cache Prune Safety Tests\n";
+$tmpCache = sys_get_temp_dir() . '/bt_test_cache_' . bin2hex(random_bytes(4));
+try {
+    Cache::useDirectory($tmpCache);
+    @mkdir($tmpCache, 0775, true);
+    // User state that must never be pruned, even though it lives next to the cache.
+    file_put_contents($tmpCache . '/studio_state.json', '{"preferences":{}}');
+    file_put_contents($tmpCache . '/php_symbols_8.4.28.json', '{"functions":[]}');
+    file_put_contents($tmpCache . '/notes.json', '{"expires":1}');
+    // One expired and one live real cache entry.
+    $expiredEntry = $tmpCache . '/docker-available-abc-0123456789ab.json';
+    $liveEntry = $tmpCache . '/docker-containers-def-fedcba987654.json';
+    file_put_contents($expiredEntry, json_encode(['expires' => time() - 10, 'value' => true]));
+    file_put_contents($liveEntry, json_encode(['expires' => time() + 600, 'value' => []]));
+
+    Cache::prune();
+
+    btAssert(is_file($tmpCache . '/studio_state.json'), 'Cache::prune() keeps studio_state.json');
+    btAssert(is_file($tmpCache . '/php_symbols_8.4.28.json'), 'Cache::prune() keeps php_symbols_*.json');
+    btAssert(is_file($tmpCache . '/notes.json'), 'Cache::prune() keeps unrelated JSON files');
+    btAssert(!is_file($expiredEntry), 'Cache::prune() removes expired cache entries');
+    btAssert(is_file($liveEntry), 'Cache::prune() keeps live cache entries');
+} finally {
+    btRemoveDir($tmpCache);
+}
+
+echo "\n12. Docker Inspect Parsing Tests\n";
+$parseInspect = new ReflectionMethod(DockerRunner::class, 'parseInspectOutput');
+$parseInspect->setAccessible(true);
+$inspectIds = ['abc123def456', 'deadbeef0000'];
+btAssert(
+    $parseInspect->invoke(null, ['abc123def4567890|/var/www/html', 'deadbeef0000aaaa|/app'], $inspectIds)
+    === ['abc123def456' => '/var/www/html', 'deadbeef0000' => '/app'],
+    'Parses workdirs for all valid container IDs'
+);
+btAssert(
+    $parseInspect->invoke(null, ['abc123def4567890|/var/www/html'], $inspectIds)
+    === ['abc123def456' => '/var/www/html'],
+    'Keeps valid entries when another container disappeared mid-inspect'
+);
+btAssert($parseInspect->invoke(null, [], $inspectIds) === [], 'Returns an empty map when inspect printed nothing');
+btAssert($parseInspect->invoke(null, ['abc123def4567890|/'], $inspectIds) === [], 'Ignores root workdirs');
+
+echo "\n13. Introspector Fingerprint Tests\n";
+$tmpProject = sys_get_temp_dir() . '/bt_test_project_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpProject . '/app/Models', 0775, true);
+    @mkdir($tmpProject . '/routes', 0775, true);
+    file_put_contents($tmpProject . '/artisan', '<?php');
+    file_put_contents($tmpProject . '/app/Models/User.php', '<?php class User {}');
+    file_put_contents($tmpProject . '/routes/web.php', '<?php');
+    $fingerprintTarget = ['driver' => 'local', 'projectPath' => $tmpProject];
+    $fp1 = Introspector::targetFingerprint($fingerprintTarget);
+    $fp2 = Introspector::targetFingerprint($fingerprintTarget);
+    btAssert($fp1 === $fp2, 'Fingerprint is stable across repeated scans');
+
+    touch($tmpProject . '/routes/web.php', time() + 30);
+    clearstatcache();
+    $fp3 = Introspector::targetFingerprint($fingerprintTarget);
+    btAssert($fp1 !== $fp3, 'Fingerprint changes when a routes/ file changes');
+
+    btAssert(
+        Introspector::targetFingerprint(['driver' => 'docker', 'dockerContainer' => 'app', 'dockerWorkdir' => '/var/www/html']) !== $fp1,
+        'Docker target fingerprint is distinct from local'
+    );
+} finally {
+    btRemoveDir($tmpProject);
+}
+
+echo "\n14. Introspection Cache Refresh Tests\n";
+$tmpIntroStorage = sys_get_temp_dir() . '/bt_test_intro_' . bin2hex(random_bytes(4));
+try {
+    $introController = new ApiController([
+        'storage_dir' => $tmpIntroStorage,
+        'max_history_items' => 10,
+        'default_timeout_seconds' => 10,
+    ]);
+    $introspectMethod = new ReflectionMethod(ApiController::class, 'introspect');
+    $introspectMethod->setAccessible(true);
+    $introTarget = ['driver' => 'local', 'projectPath' => ''];
+    $introKey = 'introspection-' . Introspector::targetFingerprint($introTarget);
+    Cache::set($introKey, ['marker' => 'cached-sentinel'], 600);
+
+    $fromCache = $introspectMethod->invoke($introController, $introTarget);
+    btAssert(($fromCache['marker'] ?? null) === 'cached-sentinel', 'Introspection serves the cached payload when refresh is absent');
+
+    $fresh = $introspectMethod->invoke($introController, $introTarget + ['refresh' => true]);
+    btAssert(
+        !isset($fresh['marker']) && ($fresh['ok'] ?? false) === true,
+        'Introspection with refresh=1 bypasses the cache'
+    );
+} finally {
+    btRemoveDir($tmpIntroStorage);
 }
 
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";

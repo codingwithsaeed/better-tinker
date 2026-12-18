@@ -31,7 +31,9 @@ final class ApiController
             (string) $config['storage_dir'],
             (int) ($config['max_history_items'] ?? 100)
         );
-        Cache::useDirectory((string) $config['storage_dir']);
+        // Keep cache entries in their own subdirectory: this directory is
+        // pruned opportunistically, and it must never contain user state.
+        Cache::useDirectory(rtrim((string) $config['storage_dir'], '/') . '/cache');
         $timeout = (int) ($config['default_timeout_seconds'] ?? 30);
         $this->localRunner = new LocalRunner($timeout);
         $this->dockerRunner = new DockerRunner($timeout);
@@ -62,7 +64,7 @@ final class ApiController
                 return;
             }
 
-            $refresh = !empty($_GET['refresh']);
+            $refresh = filter_var($_GET['refresh'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
             $response = match (true) {
                 $method === 'GET' && $uriPath === '/api/status' => $this->status($refresh),
@@ -75,6 +77,18 @@ final class ApiController
                 $method === 'POST' && $uriPath === '/api/state' => $this->saveState($body),
                 default => $this->notFound($uriPath),
             };
+
+            // The symbol table only changes with the PHP version: allow clients
+            // to revalidate it instead of re-downloading ~200KB on every load.
+            if ($method === 'GET' && $uriPath === '/api/symbols') {
+                $etag = 'W/"' . md5((string) json_encode($response)) . '"';
+                header('Cache-Control: private, max-age=86400');
+                header('ETag: ' . $etag);
+                if (\BetterTinker\Support\Http::etagMatches((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''), $etag)) {
+                    http_response_code(304);
+                    return;
+                }
+            }
 
             $this->sendJson($response);
         } catch (\Throwable $e) {
@@ -361,7 +375,7 @@ final class ApiController
         // Booting the target Laravel app is expensive; cache by target fingerprint
         // (project path + file mtimes) and let the UI force a refresh explicitly.
         $cacheKey = 'introspection-' . Introspector::targetFingerprint($body);
-        $info = empty($body['refresh']) ? Cache::get($cacheKey, 600) : null;
+        $info = empty($body['refresh']) ? Cache::get($cacheKey) : null;
 
         if (!is_array($info)) {
             $introspector = new Introspector($this->localRunner, $this->dockerRunner);
@@ -575,16 +589,20 @@ final class ApiController
         }
 
         $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''));
+        // Always vary on encoding, even when this particular response is not
+        // compressed, so shared caches never serve gzip bytes to a plain client.
+        header('Vary: Accept-Encoding');
         if (strlen($json) > 1024 && str_contains($accept, 'gzip') && function_exists('gzencode')) {
             $compressed = gzencode($json, 6);
             if ($compressed !== false) {
                 header('Content-Encoding: gzip');
-                header('Vary: Accept-Encoding');
+                header('Content-Length: ' . strlen($compressed));
                 echo $compressed;
                 return;
             }
         }
 
+        header('Content-Length: ' . strlen($json));
         echo $json;
     }
 }

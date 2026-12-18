@@ -182,12 +182,22 @@ final class DockerRunner
         $out = [];
         $code = 1;
         @exec($cmd, $out, $code);
-        if ($code !== 0) {
-            return [];
-        }
 
+        // A non-zero exit code usually means one container vanished between
+        // `docker ps` and `docker inspect`; docker still prints every valid
+        // entry on stdout, so parse what we got instead of discarding it all.
+        return self::parseInspectOutput($out, $containerIds);
+    }
+
+    /**
+     * @param array<int, string> $lines raw `{{.Id}}|{{.Config.WorkingDir}}` lines
+     * @param array<int, string> $containerIds short IDs requested from docker ps
+     * @return array<string, string> short container id => workdir
+     */
+    private static function parseInspectOutput(array $lines, array $containerIds): array
+    {
         $map = [];
-        foreach ($out as $line) {
+        foreach ($lines as $line) {
             $line = trim($line);
             if ($line === '' || !str_contains($line, '|')) {
                 continue;
