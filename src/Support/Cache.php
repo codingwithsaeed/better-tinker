@@ -110,31 +110,64 @@ final class Cache
      */
     public static function withLock(string $key, callable $callback, float $waitSeconds = 25.0): mixed
     {
-        $lockPath = self::path($key) . '.lock';
-        $handle = @fopen($lockPath, 'c');
-        if ($handle === false) {
-            return $callback();
+        $dir = self::directory();
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0700, true);
+            @chmod($dir, 0700);
         }
-        @chmod($lockPath, 0600);
 
+        $lockPath = self::path($key) . '.lock';
+        $handle = null;
         $acquired = false;
         $deadline = microtime(true) + max(0.0, $waitSeconds);
-        try {
+
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $handle = @fopen($lockPath, 'c');
+            if ($handle === false) {
+                return $callback();
+            }
+            @chmod($lockPath, 0600);
+
+            $locked = false;
             do {
                 if (@flock($handle, LOCK_EX | LOCK_NB)) {
-                    $acquired = true;
+                    $locked = true;
                     break;
                 }
                 usleep(50000);
             } while (microtime(true) < $deadline);
 
+            if (!$locked) {
+                break;
+            }
+
+            // On POSIX, prune() might have unlinked the file right before we locked it.
+            if (PHP_OS_FAMILY !== 'Windows') {
+                clearstatcache(true, $lockPath);
+                $fstat = @fstat($handle);
+                $pstat = @stat($lockPath);
+                if (!is_array($fstat) || !is_array($pstat) || ($fstat['ino'] ?? null) !== ($pstat['ino'] ?? null)) {
+                    @flock($handle, LOCK_UN);
+                    @fclose($handle);
+                    $handle = null;
+                    continue;
+                }
+            }
+
+            $acquired = true;
+            break;
+        }
+
+        try {
             // Degrade to unlocked execution instead of blocking forever.
             return $callback();
         } finally {
-            if ($acquired) {
+            if ($acquired && is_resource($handle)) {
                 @flock($handle, LOCK_UN);
             }
-            @fclose($handle);
+            if (is_resource($handle)) {
+                @fclose($handle);
+            }
         }
     }
 

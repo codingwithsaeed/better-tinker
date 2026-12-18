@@ -1,4 +1,5 @@
 /storage/*.json
+/storage/*.json.ext
 /storage/*.lock
 /storage/*.tmp.*
 /storage/auth_token

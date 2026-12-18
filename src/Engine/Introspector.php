@@ -122,7 +122,7 @@ final class Introspector
             // routes, config and migrations/seeders (views are not introspected).
             [$supportDigest, $supportCount] = self::scanDigest(
                 [$path . '/bootstrap', $path . '/routes', $path . '/config', $path . '/database'],
-                ['php', 'json', 'yaml', 'yml', 'env']
+                ['php', 'json', 'yaml', 'yml', 'env', 'sqlite', 'sqlite3', 'db']
             );
 
             $parts[] = $markerStamp;
@@ -152,7 +152,9 @@ final class Introspector
             }
             try {
                 $it = new \RecursiveIteratorIterator(
-                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS)
+                    new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+                    \RecursiveIteratorIterator::LEAVES_ONLY,
+                    \RecursiveIteratorIterator::CATCH_GET_CHILD
                 );
                 foreach ($it as $file) {
                     if (!$file->isFile()) {
@@ -188,7 +190,7 @@ final class Introspector
 
         $code = <<<'PHP'
 $cwd = getcwd() ?: '.';
-$isLaravel = class_exists('Illuminate\Foundation\Application') && function_exists('app');
+$isLaravel = !empty($GLOBALS['__bt_laravel_booted']) && class_exists('Illuminate\Foundation\Application') && function_exists('app');
 
 $formatParams = static function (ReflectionMethod $m): string {
     $parts = [];
@@ -262,7 +264,11 @@ foreach ([$cwd . '/app', $cwd . '/src'] as $sourceDir) {
         continue;
     }
     try {
-        $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sourceDir, FilesystemIterator::SKIP_DOTS));
+        $it = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($sourceDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::LEAVES_ONLY,
+            RecursiveIteratorIterator::CATCH_GET_CHILD
+        );
         foreach ($it as $file) {
             if ($file->isFile() && $file->getExtension() === 'php') {
                 $candidates[] = $file->getPathname();
@@ -612,14 +618,32 @@ if ($isLaravel) {
     }
 }
 
+$laravelVersion = null;
+$appName = basename($cwd);
+$appEnv = null;
+if ($isLaravel) {
+    try {
+        $laravelVersion = app()->version();
+    } catch (\Throwable $_) {
+    }
+    try {
+        $appName = config('app.name') ?: $appName;
+    } catch (\Throwable $_) {
+    }
+    try {
+        $appEnv = app()->environment();
+    } catch (\Throwable $_) {
+    }
+}
+
 return [
     'ok' => true,
     'is_laravel' => $isLaravel,
     'db_ok' => $dbOk,
     'php_version' => PHP_VERSION,
-    'laravel_version' => $isLaravel ? app()->version() : null,
-    'app_name' => $isLaravel ? config('app.name') : basename($cwd),
-    'app_env' => $isLaravel ? app()->environment() : null,
+    'laravel_version' => $laravelVersion,
+    'app_name' => $appName,
+    'app_env' => $appEnv,
     'db_driver' => $dbDriver,
     'db_name' => $dbName,
     'routes_count' => $routesCount,

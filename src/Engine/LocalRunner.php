@@ -219,6 +219,9 @@ final class LocalRunner
                         $stderr .= (string) stream_get_contents($pipes[2], $remaining);
                     }
                 }
+                if ((!feof($pipes[1]) || !feof($pipes[2])) && (strlen($stdout) + strlen($stderr) >= $maxOutputBytes)) {
+                    $outputLimitExceeded = true;
+                }
                 break;
             }
 
@@ -261,15 +264,29 @@ final class LocalRunner
         }
 
         // Adjust parse-error line numbers if PHP failed before running script body
-        if (!$timedOut && strrpos($stdout, PayloadGenerator::JSON_START_MARKER) === false && $stderr !== '') {
+        if (!$timedOut && strrpos($stdout, PayloadGenerator::JSON_START_MARKER) === false) {
             $baseMarkerPos = strpos($stdinPayload, '$__bt_body_base_line = __LINE__ + 1;');
-            if ($baseMarkerPos !== false && preg_match('/on line\s+(\d+)/i', $stderr, $m)) {
-                $baseLine = substr_count(substr($stdinPayload, 0, $baseMarkerPos), "\n") + 2;
-                $rawLine = (int) $m[1];
-                if ($rawLine >= $baseLine) {
-                    $userLine = max(1, $rawLine - $baseLine + 1);
-                    $stderr = (string) preg_replace('/on line\s+\d+/i', 'on line ' . $userLine, $stderr);
-                }
+            if ($baseMarkerPos !== false) {
+                // $__bt_body_base_line is line L, closure line is L+1, first user body line is L+2.
+                $firstBodyLine = substr_count(substr($stdinPayload, 0, $baseMarkerPos), "\n") + 3;
+                $adjustLines = static function (string $text) use ($firstBodyLine): string {
+                    if ($text === '' || stripos($text, 'on line') === false) {
+                        return $text;
+                    }
+                    return (string) preg_replace_callback(
+                        '/on line\s+(\d+)/i',
+                        static function (array $m) use ($firstBodyLine): string {
+                            $rawLine = (int) $m[1];
+                            if ($rawLine >= $firstBodyLine) {
+                                return 'on line ' . max(1, $rawLine - $firstBodyLine + 1);
+                            }
+                            return $m[0];
+                        },
+                        $text
+                    );
+                };
+                $stderr = $adjustLines($stderr);
+                $stdout = $adjustLines($stdout);
             }
         }
 
@@ -336,6 +353,10 @@ final class LocalRunner
         if ($pid <= 0) {
             return;
         }
+        if (PHP_OS_FAMILY === 'Windows') {
+            @exec('taskkill /PID ' . $pid . ' /T /F 2>NUL');
+            return;
+        }
         if (function_exists('posix_kill')) {
             @posix_kill($pid, $signal);
             return;
@@ -349,12 +370,37 @@ final class LocalRunner
             return false;
         }
 
-        $alive = function_exists('posix_kill') ? @posix_kill($pid, 0) : true;
-        if (!$alive || PHP_OS_FAMILY === 'Windows') {
-            return $alive;
+        if (PHP_OS_FAMILY === 'Windows') {
+            $out = [];
+            $code = 1;
+            @exec('tasklist /FI "PID eq ' . $pid . '" /NH 2>NUL', $out, $code);
+            if ($code !== 0) {
+                return false;
+            }
+            $joined = implode("\n", $out);
+            return str_contains($joined, (string) $pid);
         }
 
-        // A zombie child still answers kill(0); treat it as terminated.
+        $alive = function_exists('posix_kill') ? @posix_kill($pid, 0) : true;
+        if (!$alive) {
+            return false;
+        }
+
+        // Linux (including Alpine/BusyBox): read /proc/<pid>/stat directly.
+        $statFile = '/proc/' . $pid . '/stat';
+        if (is_readable($statFile)) {
+            $content = @file_get_contents($statFile);
+            if ($content === false) {
+                return false;
+            }
+            $rparen = strrpos($content, ')');
+            if ($rparen !== false) {
+                $state = ltrim(substr($content, $rparen + 1));
+                return !str_starts_with($state, 'Z') && !str_starts_with($state, 'X');
+            }
+        }
+
+        // macOS / BSD fallback: a zombie child still answers kill(0); treat it as terminated.
         $stat = [];
         $code = 1;
         @exec('ps -o stat= -p ' . $pid . ' 2>/dev/null', $stat, $code);
@@ -363,6 +409,54 @@ final class LocalRunner
         }
 
         return !str_starts_with(trim((string) ($stat[0] ?? '')), 'Z');
+    }
+
+    /**
+     * Collect recursive descendant PIDs via /proc on Linux (works on Alpine/BusyBox
+     * where `pkill -P` is unavailable). Returns children in bottom-up order.
+     *
+     * @return array<int, int>
+     */
+    private static function collectDescendantPids(int $rootPid): array
+    {
+        if ($rootPid <= 0 || !is_dir('/proc')) {
+            return [];
+        }
+
+        $childrenMap = [];
+        foreach (glob('/proc/[0-9]*/stat') ?: [] as $statPath) {
+            $content = @file_get_contents($statPath);
+            if ($content === false) {
+                continue;
+            }
+            $rparen = strrpos($content, ')');
+            if ($rparen === false) {
+                continue;
+            }
+            $pid = (int) basename(dirname($statPath));
+            $fields = preg_split('/\s+/', trim(substr($content, $rparen + 1)));
+            // Field 0 after ')' is state; field 1 is PPID.
+            $ppid = isset($fields[1]) ? (int) $fields[1] : 0;
+            if ($pid > 0 && $ppid > 0) {
+                $childrenMap[$ppid][] = $pid;
+            }
+        }
+
+        $result = [];
+        $queue = [$rootPid];
+        $seen = [$rootPid => true];
+        while ($queue !== []) {
+            $curr = array_shift($queue);
+            foreach ($childrenMap[$curr] ?? [] as $child) {
+                if (!isset($seen[$child])) {
+                    $seen[$child] = true;
+                    $result[] = $child;
+                    $queue[] = $child;
+                }
+            }
+        }
+
+        return array_reverse($result);
     }
 
     /**
@@ -408,10 +502,21 @@ final class LocalRunner
      */
     private static function terminateProcess($process, int $pid): void
     {
+        if ($pid > 0 && PHP_OS_FAMILY === 'Windows') {
+            @exec('taskkill /PID ' . $pid . ' /T /F 2>NUL');
+            @proc_terminate($process, 9);
+            return;
+        }
+
+        $descendants = ($pid > 0 && is_dir('/proc')) ? self::collectDescendantPids($pid) : [];
+        foreach ($descendants as $childPid) {
+            self::signalHostProcess($childPid, 15);
+        }
+
         @proc_terminate($process, 15);
 
-        if ($pid > 0 && PHP_OS_FAMILY !== 'Windows') {
-            // Children do not always die with their parent (wrapper scripts, docker CLI, ...).
+        if ($pid > 0 && !is_dir('/proc')) {
+            // macOS/BSD fallback where /proc does not exist.
             @exec('pkill -TERM -P ' . $pid . ' 2>/dev/null');
         }
 
@@ -434,13 +539,19 @@ final class LocalRunner
         while (microtime(true) < $graceEnds) {
             $status = @proc_get_status($process);
             if (!($status['running'] ?? false)) {
+                foreach ($descendants as $childPid) {
+                    self::signalHostProcess($childPid, 9);
+                }
                 return;
             }
             usleep(20000);
         }
 
         @proc_terminate($process, 9);
-        if ($pid > 0 && PHP_OS_FAMILY !== 'Windows') {
+        foreach ($descendants as $childPid) {
+            self::signalHostProcess($childPid, 9);
+        }
+        if ($pid > 0 && !is_dir('/proc')) {
             @exec('pkill -KILL -P ' . $pid . ' 2>/dev/null');
         }
         $signalGroup(9);
@@ -498,6 +609,10 @@ final class LocalRunner
         }
         $perms = @fileperms($path);
 
+        if (PHP_OS_FAMILY === 'Windows') {
+            return $dir = is_dir($path) ? $path : null;
+        }
+
         if (!is_dir($path) || !$owned || $perms === false || ($perms & 0077) !== 0) {
             return $dir = null;
         }
@@ -507,7 +622,7 @@ final class LocalRunner
 
     private function resolvePhpBinary(?string $requested): ?string
     {
-        if ($requested !== null && $requested !== '' && is_executable($requested)) {
+        if ($requested !== null && $requested !== '' && is_file($requested) && is_executable($requested)) {
             return $requested;
         }
         $found = EnvFinder::findPhpBinaries();

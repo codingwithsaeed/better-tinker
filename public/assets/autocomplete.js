@@ -510,13 +510,13 @@
       if (idxMap.classesByName.has(cls)) return { kind: 'Class', className: cls };
     }
 
-    // Variable chain: `$var->foo()->bar`
-    const varChain = clean.match(/^(\$[A-Za-z_][A-Za-z0-9_]*)->(.*)$/s);
+    // Variable chain: `$var->foo()->bar` or `$var?->foo()->bar`
+    const varChain = clean.match(/^(\$[A-Za-z_][A-Za-z0-9_]*)\s*\??->(.*)$/s);
     if (varChain) {
       const baseType = varTypes.get(varChain[1]);
       if (baseType?.kind === 'Model' && baseType.model) {
         const mInfo = idxMap.modelsByName.get(baseType.model);
-        const relMatch = varChain[2].match(/^([A-Za-z_][A-Za-z0-9_]*)(\s*\(\s*\))?(?:->(.*))?$/s);
+        const relMatch = varChain[2].match(/^([A-Za-z_][A-Za-z0-9_]*)(\s*\(\s*\))?(?:\s*\??->(.*))?$/s);
         if (relMatch && mInfo) {
           const member = relMatch[1];
           const isMethodCall = Boolean(relMatch[2]);
@@ -782,9 +782,10 @@
       const strQuery = quoteCtx[3];
       const replaceStart = cursorOffset - strQuery.length;
 
-      // Determine chain owner right before `fnName(`
-      const fnPosInLine = currentLine.lastIndexOf(fnName);
-      const chainPrefix = currentLine.slice(0, fnPosInLine).replace(/(?:->|::)\s*$/, '').trim();
+      // Determine chain owner across multi-line chains, assignments, and ?->
+      const fnOffsetInBefore = before.length - quoteCtx[0].length;
+      const rawPrefix = before.slice(0, fnOffsetInBefore).replace(/(?:\?->|->|::)\s*$/, '');
+      const chainPrefix = extractTrailingExpression(rawPrefix);
       const ownerType = inferChainExpressionType(chainPrefix, varTypes, idxMap);
 
       // 2a. `config('app.name')`
@@ -1370,9 +1371,17 @@
         depthBracket--;
       } else if (depthParen === 0 && depthBracket === 0) {
         if ([';', '{', '}', '=', ',', '?', '!'].includes(ch)) {
-          // Allow `::` and `->`
+          // Allow `?->`, `::`, and `->`
+          if (ch === '?' && text[i + 1] === '-' && text[i + 2] === '>') {
+            i--;
+            continue;
+          }
           if (ch === '>' && text[i - 1] === '-') {
-            i -= 2;
+            if (text[i - 2] === '?') {
+              i -= 3;
+            } else {
+              i -= 2;
+            }
             continue;
           }
           break;

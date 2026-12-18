@@ -23,7 +23,9 @@ services:
       # BETTER_TINKER_DOCKER_CONTAINER: "laravel.test"
     volumes:
       - ./:/workspace
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Optional: uncomment for Mode 2 (execute inside your main Laravel container).
+      # Note: mounting docker.sock grants root-equivalent access to the host Docker daemon.
+      # - /var/run/docker.sock:/var/run/docker.sock
     # Set the docker-compose network name of your Laravel project (usually "sail" for Laravel Sail)
     networks:
       - sail

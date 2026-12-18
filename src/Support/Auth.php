@@ -15,32 +15,116 @@ final class Auth
 
     private bool $required;
     private string $token;
+    private string $storageDir;
+    private string $explicitToken;
 
     public function __construct(string $host, string $storageDir, ?string $explicitToken = null)
     {
+        $this->storageDir = $storageDir;
+        $this->explicitToken = $explicitToken !== null ? trim($explicitToken) : '';
         $this->required = !self::isLoopbackHost($host);
         if (!$this->required) {
             $this->token = '';
             return;
         }
 
-        $token = $explicitToken !== null ? trim($explicitToken) : '';
-        $this->token = $token !== '' ? $token : self::loadOrCreateToken($storageDir);
+        $this->token = $this->explicitToken !== '' ? $this->explicitToken : self::loadOrCreateToken($storageDir);
     }
 
     public static function isLoopbackHost(string $host): bool
     {
         $host = strtolower(trim($host));
-        if ($host === '' || $host === 'localhost' || $host === '::1' || $host === '[::1]') {
+        if ($host === '' || $host === 'localhost') {
             return true;
         }
 
-        return str_starts_with($host, '127.');
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            $host = substr($host, 1, -1);
+        }
+
+        $bin = @inet_pton($host);
+        if ($bin === false) {
+            return false;
+        }
+
+        if (strlen($bin) === 4) {
+            return ord($bin[0]) === 127;
+        }
+
+        if (strlen($bin) === 16) {
+            if ($bin === str_repeat("\0", 15) . "\1") {
+                return true;
+            }
+            if (substr($bin, 0, 12) === str_repeat("\0", 10) . "\xff\xff") {
+                return ord($bin[12]) === 127;
+            }
+        }
+
+        return false;
+    }
+
+    public static function isLoopbackHttpHost(string $httpHost): bool
+    {
+        $trimmed = trim($httpHost);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        if (str_starts_with($trimmed, '[')) {
+            $endBracket = strpos($trimmed, ']');
+            if ($endBracket === false) {
+                return false;
+            }
+            $hostOnly = substr($trimmed, 1, $endBracket - 1);
+            $rest = substr($trimmed, $endBracket + 1);
+            if ($rest !== '') {
+                if (!str_starts_with($rest, ':')) {
+                    return false;
+                }
+                $portStr = substr($rest, 1);
+                if (!ctype_digit($portStr) || (int) $portStr < 1 || (int) $portStr > 65535) {
+                    return false;
+                }
+            }
+            return $hostOnly !== '' && self::isLoopbackHost($hostOnly);
+        }
+
+        $colonPos = strrpos($trimmed, ':');
+        $firstColon = strpos($trimmed, ':');
+        if ($colonPos !== false && $colonPos === $firstColon) {
+            $hostOnly = substr($trimmed, 0, $colonPos);
+            $portStr = substr($trimmed, $colonPos + 1);
+            if (!ctype_digit($portStr) || (int) $portStr < 1 || (int) $portStr > 65535) {
+                return false;
+            }
+        } else {
+            // Bare IPv6 (e.g. ::1) or hostname without port
+            $hostOnly = $trimmed;
+        }
+
+        return $hostOnly !== '' && self::isLoopbackHost($hostOnly);
     }
 
     public function required(): bool
     {
         return $this->required;
+    }
+
+    /**
+     * @param array<string, mixed> $server
+     */
+    public function requiresTokenForRequest(array $server): bool
+    {
+        if ($this->required) {
+            return true;
+        }
+
+        $remoteAddr = $server['REMOTE_ADDR'] ?? null;
+        if (is_string($remoteAddr) && trim($remoteAddr) !== '' && !self::isLoopbackHost($remoteAddr)) {
+            return true;
+        }
+
+        return false;
     }
 
     public function token(): string
@@ -55,16 +139,20 @@ final class Auth
      */
     public function checkRequest(array $server, array $query, array $cookies): bool
     {
-        if (!$this->required) {
+        if (!$this->requiresTokenForRequest($server)) {
             return true;
         }
 
+        if ($this->token === '') {
+            $this->token = $this->explicitToken !== '' ? $this->explicitToken : self::loadOrCreateToken($this->storageDir);
+        }
+
         $candidates = [
-            (string) ($server['HTTP_X_BETTER_TINKER_TOKEN'] ?? ''),
-            (string) ($query['token'] ?? ''),
-            (string) ($cookies[self::COOKIE_NAME] ?? ''),
+            is_string($server['HTTP_X_BETTER_TINKER_TOKEN'] ?? null) ? $server['HTTP_X_BETTER_TINKER_TOKEN'] : '',
+            is_string($query['token'] ?? null) ? $query['token'] : '',
+            is_string($cookies[self::COOKIE_NAME] ?? null) ? $cookies[self::COOKIE_NAME] : '',
         ];
-        $authorization = trim((string) ($server['HTTP_AUTHORIZATION'] ?? ''));
+        $authorization = is_string($server['HTTP_AUTHORIZATION'] ?? null) ? trim($server['HTTP_AUTHORIZATION']) : '';
         if (stripos($authorization, 'bearer ') === 0) {
             $candidates[] = trim(substr($authorization, 7));
         }

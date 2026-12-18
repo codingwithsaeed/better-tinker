@@ -31,13 +31,10 @@ final class DockerRunner
             Cache::forget($key);
         }
 
-        return (bool) Cache::remember($key, self::AVAILABILITY_TTL, static function () use ($bin): bool {
-            $cmd = escapeshellarg($bin) . ' info --format "{{.ServerVersion}}" 2>/dev/null';
-            $out = [];
-            $code = 1;
-            @exec($cmd, $out, $code);
-            return $code === 0 && !empty($out);
-        });
+        return (bool) Cache::remember($key, self::AVAILABILITY_TTL, fn(): bool => (function () use ($bin): bool {
+            [$code, $out] = $this->execBounded([$bin, 'info', '--format', '{{.ServerVersion}}'], 5);
+            return $code === 0 && trim($out) !== '';
+        })());
     }
 
     /**
@@ -68,14 +65,11 @@ final class DockerRunner
      */
     private function discoverContainers(string $bin): array
     {
-
-        $cmd = escapeshellarg($bin) . ' ps --format "{{json .}}" 2>/dev/null';
-        $lines = [];
-        $code = 1;
-        @exec($cmd, $lines, $code);
-        if ($code !== 0 || empty($lines)) {
+        [$code, $rawOut] = $this->execBounded([$bin, 'ps', '--format', '{{json .}}'], 5);
+        if ($code !== 0 || trim($rawOut) === '') {
             return [];
         }
+        $lines = preg_split('/\r?\n/', trim($rawOut)) ?: [];
 
         $rows = [];
         foreach ($lines as $line) {
@@ -186,18 +180,87 @@ final class DockerRunner
             return [];
         }
 
-        $cmd = escapeshellarg($dockerBin)
-            . ' inspect --format "{{.Id}}|{{.Config.WorkingDir}}" '
-            . implode(' ', array_map('escapeshellarg', $containerIds))
-            . ' 2>/dev/null';
-        $out = [];
-        $code = 1;
-        @exec($cmd, $out, $code);
+        $cmd = array_merge([$dockerBin, 'inspect', '--format', '{{.Id}}|{{.Config.WorkingDir}}'], $containerIds);
+        [, $rawOut] = $this->execBounded($cmd, 5);
+        $out = trim($rawOut) === '' ? [] : (preg_split('/\r?\n/', trim($rawOut)) ?: []);
 
         // A non-zero exit code usually means one container vanished between
         // `docker ps` and `docker inspect`; docker still prints every valid
         // entry on stdout, so parse what we got instead of discarding it all.
         return self::parseInspectOutput($out, $containerIds);
+    }
+
+    /**
+     * Run a short-lived Docker CLI query with a strict timeout so a stalled daemon
+     * cannot wedge a web worker.
+     *
+     * @param array<int, string> $cmd
+     * @return array{0: int, 1: string} [exitCode, stdout]
+     */
+    private function execBounded(array $cmd, int $timeoutSeconds = 5): array
+    {
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $proc = @proc_open($cmd, $descriptors, $pipes);
+        if (!is_resource($proc)) {
+            return [1, ''];
+        }
+        @fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+
+        $stdout = '';
+        $deadline = microtime(true) + max(1, $timeoutSeconds);
+        $exitCode = -1;
+
+        while (true) {
+            $status = proc_get_status($proc);
+            if (!$status['running'] && $exitCode === -1) {
+                $exitCode = (int) $status['exitcode'];
+            }
+            $read = [];
+            if (!feof($pipes[1])) {
+                $read[] = $pipes[1];
+            }
+            if (!feof($pipes[2])) {
+                $read[] = $pipes[2];
+            }
+            if ($read !== []) {
+                $except = null;
+                $write = null;
+                @stream_select($read, $write, $except, 0, 50000);
+                foreach ($read as $stream) {
+                    $chunk = fread($stream, 65536);
+                    if ($chunk !== false && $chunk !== '' && $stream === $pipes[1]) {
+                        $stdout .= $chunk;
+                    }
+                }
+            }
+            if (!$status['running']) {
+                $stdout .= (string) stream_get_contents($pipes[1]);
+                break;
+            }
+            if (microtime(true) > $deadline) {
+                @proc_terminate($proc, 9);
+                $exitCode = 124;
+                break;
+            }
+            if ($read === []) {
+                usleep(10000);
+            }
+        }
+
+        @fclose($pipes[1]);
+        @fclose($pipes[2]);
+        $closeCode = proc_close($proc);
+        if ($exitCode === -1) {
+            $exitCode = $closeCode;
+        }
+
+        return [$exitCode, $stdout];
     }
 
     /**

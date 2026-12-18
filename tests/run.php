@@ -1051,5 +1051,147 @@ try {
     btRemoveDir($tmpStdin);
 }
 
+echo "\n25. Security, Transformer, Runner, Storage & Introspector Regression Tests\n";
+
+// 25a. Loopback host & HTTP Host DNS rebinding guards
+btAssert(!Auth::isLoopbackHost('127.example.com'), 'Auth::isLoopbackHost rejects spoofed 127.example.com domain');
+btAssert(Auth::isLoopbackHost('127.0.0.42') && Auth::isLoopbackHost('[::1]'), 'Auth::isLoopbackHost accepts real IPv4/IPv6 loopback');
+btAssert(Auth::isLoopbackHttpHost('127.0.0.1:4040') && Auth::isLoopbackHttpHost('[::1]:4040'), 'Auth::isLoopbackHttpHost accepts loopback HTTP_HOST with port');
+btAssert(!Auth::isLoopbackHttpHost('evil.com:4040') && !Auth::isLoopbackHttpHost('127.example.com:4040'), 'Auth::isLoopbackHttpHost rejects DNS-rebinding hosts');
+
+$tmpRegAuth = sys_get_temp_dir() . '/bt_test_reg_auth_' . bin2hex(random_bytes(4));
+try {
+    $loopAuth = new Auth('127.0.0.1', $tmpRegAuth, 'reg-secret-token-1234567890abcdef');
+    btAssert(!$loopAuth->checkRequest(['REMOTE_ADDR' => '192.168.1.50'], [], []), 'Rejects non-loopback REMOTE_ADDR even when configured host is loopback');
+    btAssert($loopAuth->checkRequest(['REMOTE_ADDR' => '192.168.1.50'], ['token' => 'reg-secret-token-1234567890abcdef'], []), 'Accepts valid token for non-loopback REMOTE_ADDR');
+    btAssert(!$loopAuth->checkRequest(['REMOTE_ADDR' => '192.168.1.50'], ['token' => ['array_probe']], []), 'Safely ignores array query ?token[]= without warnings');
+
+    $originCtrl = new ApiController([
+        'storage_dir' => $tmpRegAuth . '/api',
+        'max_history_items' => 10,
+        'default_timeout_seconds' => 10,
+    ]);
+    $origServer = $_SERVER;
+    try {
+        $authMethod = new ReflectionMethod(ApiController::class, 'isAuthorizedRequest');
+        $authMethod->setAccessible(true);
+        $_SERVER['HTTP_X_BETTER_TINKER'] = '1';
+        $_SERVER['HTTP_ORIGIN'] = 'http://127.0.0.1:9999';
+        $_SERVER['HTTP_HOST'] = '127.0.0.1';
+        btAssert($authMethod->invoke($originCtrl) === false, 'Rejects cross-port Origin when Host omits default port');
+    } finally {
+        $_SERVER = $origServer;
+    }
+} finally {
+    btRemoveDir($tmpRegAuth);
+}
+
+// 25b. CodeTransformer edge cases + live execution line numbers & magic comments
+$regRunner = new LocalRunner(10);
+$regPg = new PayloadGenerator();
+
+$runCode = static function (string $code) use ($transformer, $regPg, $regRunner): array {
+    $tr = $transformer->transform($code, true);
+    $pl = $regPg->generate($tr);
+    return $regRunner->run($pl, null, PHP_BINARY);
+};
+
+$closeTagExec = $runCode("<?php\n\$x = 10; //?\n\$x + 5\n?>\n");
+btAssert(($closeTagExec['ok'] ?? false) === true && ($closeTagExec['result'] ?? null) === 15, 'Handles closing ?> tag cleanly');
+
+$upperOpenExec = $runCode("<?PHP\n40 + 2");
+btAssert(($upperOpenExec['ok'] ?? false) === true && ($upperOpenExec['result'] ?? null) === 42, 'Handles uppercase <?PHP open tag');
+
+$finalClassExec = $runCode("<?php\nfinal readonly class RegBox {\n    public function val(): int { return 99; }\n}\n(new RegBox())->val()");
+btAssert(($finalClassExec['ok'] ?? false) === true && ($finalClassExec['result'] ?? null) === 99, 'Handles final readonly class followed by expression');
+
+$altSwitchExec = $runCode("<?php\n\$v = 2;\nswitch (\$v) {\n    case 2:\n        \$res = 22; //?\n        break;\n}\n\$res");
+btAssert(($altSwitchExec['ok'] ?? false) === true && ($altSwitchExec['result'] ?? null) === 22 && ($altSwitchExec['magic'][0]['line'] ?? 0) === 5, 'Supports case: label followed by //?');
+
+$altIfExec = $runCode("<?php\n\$ok = true;\nif (\$ok):\n    \$val = 77; //?\nendif;\n\$val");
+btAssert(($altIfExec['ok'] ?? false) === true && ($altIfExec['result'] ?? null) === 77 && ($altIfExec['magic'][0]['line'] ?? 0) === 4, 'Supports alternative if(...): ... endif; syntax');
+
+$bracedNsExec = $runCode("<?php\nnamespace RegDemo {\n    \$n = 11; //?\n    \$n * 2\n}");
+btAssert(($bracedNsExec['ok'] ?? false) === true && ($bracedNsExec['result'] ?? null) === 22 && ($bracedNsExec['magic'][0]['line'] ?? 0) === 3, 'Supports braced namespace { ... } with auto-return and //?');
+
+$closureMagicExec = $runCode("<?php\nfunction regDouble(\$n) {\n    \$d = \$n * 2; //?\n    return \$d;\n}\narray_map(function (\$x) {\n    \$y = regDouble(\$x) + 1; //?\n    return \$y;\n}, [3, 4])");
+btAssert(
+    ($closureMagicExec['ok'] ?? false) === true
+    && ($closureMagicExec['magic'][0]['line'] ?? 0) === 3
+    && ($closureMagicExec['magic'][1]['line'] ?? 0) === 7
+    && (($closureMagicExec['result']['items']['0'] ?? null) === 7),
+    'Supports //? magic comments inside named functions and nested closures'
+);
+
+// 25c. Parse error line numbers on both stderr and stdout (Alpine display_errors=1 style)
+$parseCode = "<?php\n\$a = 1;\n\$broken = ;";
+$parsePayload = $regPg->generate($transformer->transform($parseCode, true));
+$parseStderr = LocalRunner::runProcess([PHP_BINARY, '-d', 'display_errors=stderr'], $parsePayload, sys_get_temp_dir(), 10);
+$parseStdout = LocalRunner::runProcess([PHP_BINARY, '-d', 'display_errors=stdout'], $parsePayload, sys_get_temp_dir(), 10);
+btAssert(($parseStderr['ok'] ?? true) === false && ($parseStderr['exception']['line'] ?? 0) === 3, 'Reports exact user line 3 on parse error via stderr');
+btAssert(($parseStdout['ok'] ?? true) === false && ($parseStdout['exception']['line'] ?? 0) === 3, 'Reports exact user line 3 on parse error via stdout (Docker/Alpine)');
+
+// 25d. Storage safety & atomic recentProjects + Cache cold-start lock
+$tmpRegStore = sys_get_temp_dir() . '/bt_test_reg_store_' . bin2hex(random_bytes(4));
+try {
+    $regStore = new Storage($tmpRegStore, 10);
+    $threwRemoved = false;
+    try {
+        $regStore->save(['changes' => ['removedTabIds' => [['bad']]]]);
+    } catch (\InvalidArgumentException $e) {
+        $threwRemoved = true;
+    }
+    btAssert($threwRemoved, 'Storage rejects non-string entries in removedTabIds');
+
+    $regStore->save([
+        'tabs' => [['id' => 't1', 'title' => 'T1', 'code' => '<?php 1;']],
+        'activeTabId' => 't1',
+    ]);
+    $afterDelAll = $regStore->save(['changes' => ['tabs' => [], 'removedTabIds' => ['t1']]]);
+    btAssert(!empty($afterDelAll['tabs']), 'Storage prevents persisting an empty tabs array');
+
+    $regStore->recordRecentProject(['key' => 'local:/tmp/p1', 'driver' => 'local', 'projectPath' => '/tmp/p1']);
+    btAssert(($regStore->load()['recentProjects'][0]['key'] ?? '') === 'local:/tmp/p1', 'Storage::recordRecentProject persists entry atomically');
+
+    Cache::useDirectory($tmpRegStore . '/cold-cache/sub');
+    $lockResult = Cache::withLock('cold-key', static fn() => 'ok-locked');
+    btAssert($lockResult === 'ok-locked' && is_dir($tmpRegStore . '/cold-cache/sub'), 'Cache::withLock creates missing directory on cold start');
+} finally {
+    btRemoveDir($tmpRegStore);
+}
+
+// 25e. Introspector resilience + SQLite fingerprinting
+$tmpRegIntro = sys_get_temp_dir() . '/bt_test_reg_intro_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpRegIntro . '/vendor', 0775, true);
+    @mkdir($tmpRegIntro . '/database', 0775, true);
+    // Simulate broken Laravel autoload where Foundation\Application + app() exist without booted container
+    file_put_contents($tmpRegIntro . '/vendor/autoload.php', <<<'PHP'
+<?php
+namespace Illuminate\Foundation { class Application {} }
+namespace {
+    function app() { throw new \RuntimeException('Not booted'); }
+    function config($k = null) { throw new \RuntimeException('Not booted'); }
+}
+PHP);
+    $sqliteFile = $tmpRegIntro . '/database/database.sqlite';
+    file_put_contents($sqliteFile, 'sqlite-v1');
+    $fpBefore = Introspector::targetFingerprint(['driver' => 'local', 'projectPath' => $tmpRegIntro]);
+    touch($sqliteFile, time() + 60);
+    file_put_contents($sqliteFile, 'sqlite-v2-changed');
+    clearstatcache();
+    $fpAfter = Introspector::targetFingerprint(['driver' => 'local', 'projectPath' => $tmpRegIntro]);
+    btAssert($fpBefore !== $fpAfter, 'Introspector::targetFingerprint invalidates when database/*.sqlite changes');
+
+    $brokenLaravelInfo = (new Introspector(new LocalRunner(10), new DockerRunner(5)))->inspect([
+        'driver' => 'local',
+        'projectPath' => $tmpRegIntro,
+        'phpBinary' => PHP_BINARY,
+    ]);
+    btAssert(($brokenLaravelInfo['ok'] ?? false) === true && ($brokenLaravelInfo['is_laravel'] ?? true) === false, 'Introspector does not crash when Laravel classes exist but app failed to boot');
+} finally {
+    btRemoveDir($tmpRegIntro);
+}
+
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";
 exit($failed === 0 ? 0 : 1);

@@ -13,14 +13,17 @@ OPEN_BROWSER=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -p|--port)
+      if [[ $# -lt 2 ]]; then echo "Error: missing value for $1" >&2; exit 1; fi
       PORT="$2"
       shift 2
       ;;
     -h|--host)
+      if [[ $# -lt 2 ]]; then echo "Error: missing value for $1" >&2; exit 1; fi
       HOST="$2"
       shift 2
       ;;
     -d|--dir|--project)
+      if [[ $# -lt 2 ]]; then echo "Error: missing value for $1" >&2; exit 1; fi
       PROJECT_PATH="$2"
       shift 2
       ;;
@@ -58,34 +61,43 @@ if [[ -n "$PROJECT_PATH" ]]; then
   export BETTER_TINKER_DEFAULT_PATH="$PROJECT_PATH"
 fi
 
-URL="http://${HOST}:${PORT}"
-if [[ "$HOST" == "0.0.0.0" ]]; then
-  URL="http://localhost:${PORT}"
+HOST_LOWER="$(printf '%s' "$HOST" | tr '[:upper:]' '[:lower:]')"
+BIND_HOST="$HOST"
+if [[ "$HOST" == *:* && "$HOST" != \[*\] ]]; then
+  BIND_HOST="[${HOST}]"
 fi
 
+URL_HOST="$BIND_HOST"
+if [[ "$HOST_LOWER" == "0.0.0.0" || "$HOST_LOWER" == "::" || "$HOST_LOWER" == "[::]" ]]; then
+  URL_HOST="localhost"
+fi
+URL="http://${URL_HOST}:${PORT}"
+
 # A non-loopback bind exposes code execution: require an access token.
+IS_LOOPBACK=0
+if [[ "$HOST_LOWER" == "localhost" || "$HOST_LOWER" == "::1" || "$HOST_LOWER" == "[::1]" ]] || [[ "$HOST_LOWER" =~ ^127(\.[0-9]{1,3}){3}$ ]]; then
+  IS_LOOPBACK=1
+fi
+
 TOKEN=""
-case "$HOST" in
-  127.*|localhost|::1|\[::1\]) ;;
-  *)
-    if [[ -n "${BETTER_TINKER_TOKEN:-}" ]]; then
-      TOKEN="$BETTER_TINKER_TOKEN"
-    else
-      TOKEN_FILE="${BETTER_TINKER_STORAGE_DIR:-$ROOT_DIR/storage}/auth_token"
-      STORAGE_DIR="$(dirname "$TOKEN_FILE")"
-      if [[ ! -d "$STORAGE_DIR" ]]; then
-        mkdir -p "$STORAGE_DIR"
-        chmod 700 "$STORAGE_DIR" 2>/dev/null || true
-      fi
-      if [[ ! -s "$TOKEN_FILE" ]]; then
-        (umask 077 && php -r 'echo bin2hex(random_bytes(32));' > "$TOKEN_FILE")
-        chmod 600 "$TOKEN_FILE" 2>/dev/null || true
-      fi
-      TOKEN="$(cat "$TOKEN_FILE")"
-      export BETTER_TINKER_TOKEN="$TOKEN"
+if [[ "$IS_LOOPBACK" -eq 0 ]]; then
+  if [[ -n "${BETTER_TINKER_TOKEN:-}" ]]; then
+    TOKEN="$BETTER_TINKER_TOKEN"
+  else
+    TOKEN_FILE="${BETTER_TINKER_STORAGE_DIR:-$ROOT_DIR/storage}/auth_token"
+    STORAGE_DIR="$(dirname "$TOKEN_FILE")"
+    if [[ ! -d "$STORAGE_DIR" ]]; then
+      mkdir -p "$STORAGE_DIR"
+      chmod 700 "$STORAGE_DIR" 2>/dev/null || true
     fi
-    ;;
-esac
+    if [[ ! -s "$TOKEN_FILE" ]]; then
+      (umask 077 && php -r 'echo bin2hex(random_bytes(32));' > "$TOKEN_FILE")
+      chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+    fi
+    TOKEN="$(cat "$TOKEN_FILE")"
+    export BETTER_TINKER_TOKEN="$TOKEN"
+  fi
+fi
 
 printf '\n  >✦  Better Tinker Studio\n\n'
 printf '  URL   %s\n' "$URL"
@@ -112,4 +124,4 @@ if [[ "$OPEN_BROWSER" -eq 1 ]] && [[ ! -f "/.dockerenv" ]]; then
 fi
 
 export PHP_CLI_SERVER_WORKERS="${PHP_CLI_SERVER_WORKERS:-4}"
-exec php -d memory_limit=512M -d opcache.enable_cli=1 -S "${HOST}:${PORT}" -t "${ROOT_DIR}/public" "${ROOT_DIR}/router.php"
+exec php -d memory_limit=512M -d opcache.enable_cli=1 -S "${BIND_HOST}:${PORT}" -t "${ROOT_DIR}/public" "${ROOT_DIR}/router.php"

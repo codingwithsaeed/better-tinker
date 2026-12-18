@@ -34,6 +34,23 @@ final class CodeTransformer
         T_GOTO => true,
         T_BREAK => true,
         T_CONTINUE => true,
+        T_ABSTRACT => true,
+        T_FINAL => true,
+        T_CONST => true,
+        T_PUBLIC => true,
+        T_PROTECTED => true,
+        T_PRIVATE => true,
+        T_VAR => true,
+        T_CASE => true,
+        T_DEFAULT => true,
+        T_ENDIF => true,
+        T_ENDFOR => true,
+        T_ENDFOREACH => true,
+        T_ENDWHILE => true,
+        T_ENDSWITCH => true,
+        T_ENDDECLARE => true,
+        T_HALT_COMPILER => true,
+        T_READONLY => true,
     ];
 
     /**
@@ -57,8 +74,9 @@ final class CodeTransformer
         if (str_starts_with($trimmedLeft, '<?=')) {
             $pos = strpos($code, '<?=');
             $sourceForTokens = substr($code, 0, (int) $pos) . '<?php ' . substr($code, (int) $pos + 3);
-        } elseif (str_starts_with($trimmedLeft, '<?php')) {
-            $sourceForTokens = $code;
+        } elseif (stripos($trimmedLeft, '<?php') === 0) {
+            $pos = stripos($code, '<?php');
+            $sourceForTokens = substr($code, 0, (int) $pos) . '<?php' . substr($code, (int) $pos + 5);
         } elseif (str_starts_with($trimmedLeft, '<?')) {
             $pos = strpos($code, '<?');
             $sourceForTokens = substr($code, 0, (int) $pos) . '<?php ' . substr($code, (int) $pos + 2);
@@ -111,6 +129,28 @@ final class CodeTransformer
             $norm[$openIdx]['id'] = T_WHITESPACE;
         }
 
+        // Strip trailing close tag (and trailing whitespace-only inline HTML) while preserving newlines
+        for ($i = count($norm) - 1; $i >= 0; $i--) {
+            $id = $norm[$i]['id'];
+            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT) {
+                continue;
+            }
+            if ($id === T_INLINE_HTML && trim($norm[$i]['text']) === '') {
+                $norm[$i]['text'] = str_repeat("\n", substr_count($norm[$i]['text'], "\n"));
+                $norm[$i]['id'] = T_WHITESPACE;
+                continue;
+            }
+            if ($id === T_CLOSE_TAG) {
+                $norm[$i]['text'] = str_repeat("\n", substr_count($norm[$i]['text'], "\n"));
+                $norm[$i]['id'] = T_WHITESPACE;
+                continue;
+            }
+            break;
+        }
+
+        $preambleParts = [];
+        $this->unwrapBracedNamespaces($norm, $preambleParts);
+
         $lastSigIdx = $this->findLastSignificantIndex($norm);
         if ($lastSigIdx === null) {
             return [
@@ -122,10 +162,23 @@ final class CodeTransformer
             ];
         }
 
+        // Check whether the user ended outside PHP mode (e.g. close tag + inline HTML)
+        $inPhpMode = true;
+        for ($i = 0, $tc = count($norm); $i < $tc; $i++) {
+            $tid = $norm[$i]['id'];
+            if ($tid === T_CLOSE_TAG) {
+                $inPhpMode = false;
+            } elseif ($tid === T_OPEN_TAG || $tid === T_OPEN_TAG_WITH_ECHO) {
+                $inPhpMode = true;
+            }
+        }
+
         $lastTok = $norm[$lastSigIdx];
-        $needsTrailingSemicolon = !in_array($lastTok['text'], [';', '}', ':', '{'], true) && $lastTok['id'] !== T_CLOSE_TAG;
+        $needsTrailingSemicolon = $inPhpMode
+            && !in_array($lastTok['text'], [';', '}', ':', '{'], true)
+            && !in_array($lastTok['id'], [T_CLOSE_TAG, T_INLINE_HTML], true);
         // Also handle trailing `match (...) { ... }` expression without semicolon
-        if (!$needsTrailingSemicolon && $lastTok['text'] === '}') {
+        if (!$needsTrailingSemicolon && $inPhpMode && $lastTok['text'] === '}') {
             $needsTrailingSemicolon = $this->isTrailingMatchExpression($norm, $lastSigIdx);
         }
         if ($needsTrailingSemicolon) {
@@ -139,13 +192,14 @@ final class CodeTransformer
 
         $nCount = count($norm);
         $braceDepth = 0;
-        $parenDepth = 0;
-        $bracketDepth = 0;
+        $altControlDepth = 0;
+        $parenDepthByBrace = [0 => 0];
+        $bracketDepthByBrace = [0 => 0];
 
         /** @var array<int, int|null> $stmtStartByBrace */
         $stmtStartByBrace = [0 => null];
 
-        /** @var array<int, array{start: int, end: int, brace: int, firstSig: int, endLine: int, magicCommentIdx: int|null}> $statements */
+        /** @var array<int, array{start: int, end: int, brace: int, effectiveBrace: int, firstSig: int, endLine: int, magicCommentIdx: int|null}> $statements */
         $statements = [];
 
         for ($i = 0; $i < $nCount; $i++) {
@@ -153,7 +207,7 @@ final class CodeTransformer
             $id = $tok['id'];
             $txt = $tok['text'];
 
-            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT || $id === T_CLOSE_TAG) {
+            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT || $id === T_CLOSE_TAG || $id === T_OPEN_TAG || $id === T_INLINE_HTML) {
                 continue;
             }
 
@@ -162,42 +216,44 @@ final class CodeTransformer
             }
 
             if ($txt === '(') {
-                $parenDepth++;
+                $parenDepthByBrace[$braceDepth]++;
                 continue;
             }
             if ($txt === ')') {
-                $parenDepth = max(0, $parenDepth - 1);
+                $parenDepthByBrace[$braceDepth] = max(0, $parenDepthByBrace[$braceDepth] - 1);
                 continue;
             }
-            if ($txt === '[') {
-                $bracketDepth++;
+            if ($txt === '[' || $id === T_ATTRIBUTE) {
+                $bracketDepthByBrace[$braceDepth]++;
                 continue;
             }
             if ($txt === ']') {
-                $bracketDepth = max(0, $bracketDepth - 1);
+                $bracketDepthByBrace[$braceDepth] = max(0, $bracketDepthByBrace[$braceDepth] - 1);
                 continue;
             }
 
             if ($txt === '{' || $id === T_CURLY_OPEN || $id === T_DOLLAR_OPEN_CURLY_BRACES) {
                 $braceDepth++;
                 $stmtStartByBrace[$braceDepth] = null;
+                $parenDepthByBrace[$braceDepth] = 0;
+                $bracketDepthByBrace[$braceDepth] = 0;
                 continue;
             }
 
             if ($txt === '}') {
-                unset($stmtStartByBrace[$braceDepth]);
+                unset($stmtStartByBrace[$braceDepth], $parenDepthByBrace[$braceDepth], $bracketDepthByBrace[$braceDepth]);
                 $braceDepth = max(0, $braceDepth - 1);
-                if ($parenDepth === 0 && $bracketDepth === 0) {
+                if ($parenDepthByBrace[$braceDepth] === 0 && $bracketDepthByBrace[$braceDepth] === 0) {
                     $start = $stmtStartByBrace[$braceDepth] ?? null;
                     if ($start !== null) {
                         $nextSig = $this->findNextSignificantIndex($norm, $i + 1);
                         $nextId = $nextSig !== null ? $norm[$nextSig]['id'] : null;
-                        $firstId = $norm[$start]['id'];
+                        $effFirstId = $norm[$this->effectiveStarterIndex($norm, $start, $i)]['id'];
 
                         $continuesControl = in_array($nextId, [T_ELSE, T_ELSEIF, T_CATCH, T_FINALLY], true)
-                            || ($firstId === T_DO && $nextId === T_WHILE);
+                            || ($effFirstId === T_DO && $nextId === T_WHILE);
 
-                        $terminatesBlockStmt = in_array($firstId, [
+                        $terminatesBlockStmt = in_array($effFirstId, [
                             T_IF, T_SWITCH, T_FOR, T_FOREACH, T_WHILE, T_TRY,
                             T_FUNCTION, T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM, T_NAMESPACE, T_DECLARE,
                         ], true);
@@ -207,6 +263,7 @@ final class CodeTransformer
                                 'start' => $start,
                                 'end' => $i,
                                 'brace' => $braceDepth,
+                                'effectiveBrace' => $braceDepth + $altControlDepth,
                                 'firstSig' => $start,
                                 'endLine' => $tok['endLine'],
                                 'magicCommentIdx' => null,
@@ -218,14 +275,36 @@ final class CodeTransformer
                 continue;
             }
 
-            if ($txt === ';' && $parenDepth === 0 && $bracketDepth === 0) {
+            if ($txt === ':' && $parenDepthByBrace[$braceDepth] === 0 && $bracketDepthByBrace[$braceDepth] === 0) {
                 $start = $stmtStartByBrace[$braceDepth] ?? null;
                 if ($start !== null) {
+                    $startId = $norm[$start]['id'];
+                    $opensAltControl = in_array($startId, [T_IF, T_FOR, T_FOREACH, T_WHILE, T_SWITCH, T_DECLARE], true);
+                    $isControlOrCaseColon = $opensAltControl || in_array($startId, [T_ELSE, T_ELSEIF, T_CASE, T_DEFAULT], true);
+                    $isGotoLabel = ($startId === T_STRING && $this->findNextSignificantIndex($norm, $start + 1) === $i);
+                    if ($isControlOrCaseColon || $isGotoLabel) {
+                        if ($opensAltControl) {
+                            $altControlDepth++;
+                        }
+                        $stmtStartByBrace[$braceDepth] = null;
+                    }
+                }
+                continue;
+            }
+
+            if ($txt === ';' && $parenDepthByBrace[$braceDepth] === 0 && $bracketDepthByBrace[$braceDepth] === 0) {
+                $start = $stmtStartByBrace[$braceDepth] ?? null;
+                if ($start !== null) {
+                    $startId = $norm[$start]['id'];
+                    if (in_array($startId, [T_ENDIF, T_ENDFOR, T_ENDFOREACH, T_ENDWHILE, T_ENDSWITCH, T_ENDDECLARE], true)) {
+                        $altControlDepth = max(0, $altControlDepth - 1);
+                    }
                     $magicIdx = $enableMagic ? $this->findAdjacentMagicComment($norm, $i, $tok['endLine']) : null;
                     $statements[] = [
                         'start' => $start,
                         'end' => $i,
                         'brace' => $braceDepth,
+                        'effectiveBrace' => $braceDepth + $altControlDepth,
                         'firstSig' => $start,
                         'endLine' => $tok['endLine'],
                         'magicCommentIdx' => $magicIdx,
@@ -235,24 +314,33 @@ final class CodeTransformer
             }
         }
 
-        $preambleParts = [];
         $magicLines = [];
 
         $lastTopExecStmtKey = null;
         foreach ($statements as $sKey => $stmt) {
-            if ($stmt['brace'] !== 0) {
+            if ($stmt['effectiveBrace'] !== 0) {
                 continue;
             }
-            $firstId = $norm[$stmt['firstSig']]['id'];
-            if (in_array($firstId, [T_DECLARE, T_NAMESPACE, T_USE], true)) {
+            if ($this->isPreambleStatement($norm, $stmt['start'], $stmt['end'])) {
                 continue;
             }
             $lastTopExecStmtKey = $sKey;
         }
 
+        if ($lastTopExecStmtKey === null && !$inPhpMode) {
+            // HTML-only snippet after close tag: emit a no-op closure body that re-opens PHP.
+            return [
+                'preamble' => implode("\n", $preambleParts),
+                'body' => implode('', array_column($norm, 'text')) . "\n<?php",
+                'magicLines' => [],
+                'isEmpty' => false,
+                'hasReturn' => false,
+            ];
+        }
+
         if ($lastTopExecStmtKey === null) {
             return [
-                'preamble' => '',
+                'preamble' => implode("\n", $preambleParts),
                 'body' => '',
                 'magicLines' => [],
                 'isEmpty' => true,
@@ -267,10 +355,11 @@ final class CodeTransformer
         foreach ($statements as $sKey => $stmt) {
             $start = $stmt['start'];
             $end = $stmt['end'];
-            $firstId = $norm[$stmt['firstSig']]['id'];
+            $effFirstIdx = $this->effectiveStarterIndex($norm, $start, $end);
+            $firstId = $norm[$effFirstIdx]['id'];
             $endsWithSemicolon = ($norm[$end]['text'] === ';');
 
-            if ($stmt['brace'] === 0 && in_array($firstId, [T_DECLARE, T_NAMESPACE, T_USE], true) && $endsWithSemicolon) {
+            if ($stmt['effectiveBrace'] === 0 && $endsWithSemicolon && $this->isPreambleStatement($norm, $start, $end)) {
                 $rawStmt = '';
                 $newlines = '';
                 for ($k = $start; $k <= $end; $k++) {
@@ -286,16 +375,18 @@ final class CodeTransformer
                 continue;
             }
 
-            if ($stmt['brace'] === 0 && $firstId === T_RETURN) {
+            if ($stmt['effectiveBrace'] === 0 && $firstId === T_RETURN) {
                 $hasReturn = true;
             }
 
             $isLastTop = ($sKey === $lastTopExecStmtKey);
             $hasMagic = ($stmt['magicCommentIdx'] !== null) && $endsWithSemicolon;
 
-            $isExpression = $endsWithSemicolon && !isset(self::NON_EXPRESSION_STARTERS[$firstId]);
+            $isExpression = $endsWithSemicolon
+                && !isset(self::NON_EXPRESSION_STARTERS[$firstId])
+                && $norm[$start]['id'] !== T_ATTRIBUTE;
             if ($firstId === T_STATIC) {
-                $nextSig = $this->findNextSignificantIndex($norm, $stmt['firstSig'] + 1);
+                $nextSig = $this->findNextSignificantIndex($norm, $effFirstIdx + 1);
                 if ($nextSig !== null && $norm[$nextSig]['id'] === T_DOUBLE_COLON) {
                     $isExpression = $endsWithSemicolon;
                 }
@@ -306,16 +397,16 @@ final class CodeTransformer
                 $magicLines[] = $line;
 
                 if ($firstId === T_RETURN) {
-                    $exprStart = $this->findNextSignificantIndex($norm, $stmt['firstSig'] + 1);
+                    $exprStart = $this->findNextSignificantIndex($norm, $effFirstIdx + 1);
                     if ($exprStart !== null && $exprStart < $end) {
-                        $prefixAt[$exprStart] = ($prefixAt[$exprStart] ?? '') . sprintf('$__bt_record_magic(%d, (', $line);
+                        $prefixAt[$exprStart] = ($prefixAt[$exprStart] ?? '') . sprintf('($GLOBALS[\'__bt_record_magic\'])(%d, (', $line);
                         $prefixAt[$end] = '))' . ($prefixAt[$end] ?? '');
                     }
                 } elseif ($isExpression) {
                     if ($isLastTop) {
                         $hasReturn = true;
                     }
-                    $prefix = ($isLastTop ? 'return ' : '') . sprintf('$__bt_record_magic(%d, (', $line);
+                    $prefix = ($isLastTop ? 'return ' : '') . sprintf('($GLOBALS[\'__bt_record_magic\'])(%d, (', $line);
                     $prefixAt[$start] = ($prefixAt[$start] ?? '') . $prefix;
                     $prefixAt[$end] = '))' . ($prefixAt[$end] ?? '');
                 }
@@ -339,6 +430,9 @@ final class CodeTransformer
             }
             $body .= $norm[$i]['text'];
         }
+        if (!$inPhpMode) {
+            $body .= "\n<?php";
+        }
 
         return [
             'preamble' => implode("\n", $preambleParts),
@@ -347,6 +441,152 @@ final class CodeTransformer
             'isEmpty' => false,
             'hasReturn' => $hasReturn,
         ];
+    }
+
+    /**
+     * Unwrap single top-level braced `namespace Foo { ... }` or `namespace { ... }`
+     * blocks into a preamble declaration while preserving original line numbers.
+     *
+     * @param array<int, array{id: int|null, text: string, line: int, endLine: int}> $norm
+     * @param array<int, string> $preambleParts
+     */
+    private function unwrapBracedNamespaces(array &$norm, array &$preambleParts): void
+    {
+        $count = count($norm);
+        $depth = 0;
+        for ($i = 0; $i < $count; $i++) {
+            $id = $norm[$i]['id'];
+            $txt = $norm[$i]['text'];
+            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT) {
+                continue;
+            }
+            if ($txt === '{' || $id === T_CURLY_OPEN || $id === T_DOLLAR_OPEN_CURLY_BRACES) {
+                $depth++;
+                continue;
+            }
+            if ($txt === '}') {
+                $depth = max(0, $depth - 1);
+                continue;
+            }
+            if ($depth !== 0 || $id !== T_NAMESPACE) {
+                continue;
+            }
+
+            $nextSig = $this->findNextSignificantIndex($norm, $i + 1);
+            if ($nextSig !== null && $norm[$nextSig]['id'] === T_NS_SEPARATOR) {
+                continue;
+            }
+
+            // Look ahead for ';' vs '{'
+            $openIdx = null;
+            $nameParts = '';
+            for ($k = $i + 1; $k < $count; $k++) {
+                $kt = $norm[$k]['text'];
+                $kid = $norm[$k]['id'];
+                if ($kt === ';') {
+                    break;
+                }
+                if ($kt === '{') {
+                    $openIdx = $k;
+                    break;
+                }
+                if ($kid !== T_COMMENT && $kid !== T_DOC_COMMENT) {
+                    $nameParts .= $kt;
+                }
+            }
+            if ($openIdx === null) {
+                continue;
+            }
+
+            // Find matching '}'
+            $bDepth = 0;
+            $closeIdx = null;
+            for ($k = $openIdx; $k < $count; $k++) {
+                $kt = $norm[$k]['text'];
+                $kid = $norm[$k]['id'];
+                if ($kt === '{' || $kid === T_CURLY_OPEN || $kid === T_DOLLAR_OPEN_CURLY_BRACES) {
+                    $bDepth++;
+                } elseif ($kt === '}') {
+                    $bDepth--;
+                    if ($bDepth === 0) {
+                        $closeIdx = $k;
+                        break;
+                    }
+                }
+            }
+            if ($closeIdx === null) {
+                continue;
+            }
+
+            $nsName = trim($nameParts);
+            if ($nsName !== '') {
+                $preambleParts[] = 'namespace ' . $nsName . ';';
+            }
+
+            for ($k = $i; $k <= $openIdx; $k++) {
+                $norm[$k]['text'] = str_repeat("\n", substr_count($norm[$k]['text'], "\n"));
+                $norm[$k]['id'] = T_WHITESPACE;
+            }
+            $norm[$closeIdx]['text'] = str_repeat("\n", substr_count($norm[$closeIdx]['text'], "\n"));
+            $norm[$closeIdx]['id'] = T_WHITESPACE;
+            break;
+        }
+    }
+
+    /**
+     * Advance past leading attributes `#[...]` and class/fn modifiers (`final`,
+     * `abstract`, `readonly`) to inspect the true construct starter token.
+     *
+     * @param array<int, array{id: int|null, text: string, line: int, endLine: int}> $norm
+     */
+    private function effectiveStarterIndex(array $norm, int $start, int $end): int
+    {
+        $attrDepth = 0;
+        for ($i = $start; $i <= $end; $i++) {
+            $id = $norm[$i]['id'];
+            $txt = $norm[$i]['text'];
+            if ($id === T_ATTRIBUTE) {
+                $attrDepth++;
+                continue;
+            }
+            if ($attrDepth > 0) {
+                if ($txt === '[') {
+                    $attrDepth++;
+                } elseif ($txt === ']') {
+                    $attrDepth = max(0, $attrDepth - 1);
+                }
+                continue;
+            }
+            if ($id === T_WHITESPACE || $id === T_COMMENT || $id === T_DOC_COMMENT) {
+                continue;
+            }
+            if (in_array($id, [T_FINAL, T_ABSTRACT, T_READONLY], true)) {
+                $next = $this->findNextSignificantIndex($norm, $i + 1);
+                $nextId = $next !== null ? $norm[$next]['id'] : null;
+                if (in_array($nextId, [T_CLASS, T_FUNCTION, T_ENUM, T_FINAL, T_ABSTRACT, T_READONLY], true)) {
+                    continue;
+                }
+            }
+            return $i;
+        }
+
+        return $start;
+    }
+
+    /**
+     * @param array<int, array{id: int|null, text: string, line: int, endLine: int}> $norm
+     */
+    private function isPreambleStatement(array $norm, int $start, int $end): bool
+    {
+        $firstId = $norm[$this->effectiveStarterIndex($norm, $start, $end)]['id'];
+        if (in_array($firstId, [T_DECLARE, T_USE], true)) {
+            return true;
+        }
+        if ($firstId === T_NAMESPACE) {
+            $next = $this->findNextSignificantIndex($norm, $start + 1);
+            return $next === null || $norm[$next]['id'] !== T_NS_SEPARATOR;
+        }
+        return false;
     }
 
     /**

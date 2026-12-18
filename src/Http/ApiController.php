@@ -57,6 +57,20 @@ final class ApiController
         header('Referrer-Policy: no-referrer');
 
         try {
+            if (
+                !$this->auth->requiresTokenForRequest($_SERVER)
+                && isset($_SERVER['HTTP_HOST'])
+                && is_string($_SERVER['HTTP_HOST'])
+                && $_SERVER['HTTP_HOST'] !== ''
+                && !Auth::isLoopbackHttpHost($_SERVER['HTTP_HOST'])
+            ) {
+                $this->sendJson([
+                    'ok' => false,
+                    'error' => 'Forbidden: invalid Host header for local server.',
+                ], 403);
+                return;
+            }
+
             // Token gate applies to every method, including GETs that expose
             // project paths and saved code when the server is not loopback-only.
             if (!$this->auth->checkRequest($_SERVER, $_GET, $_COOKIE)) {
@@ -67,7 +81,7 @@ final class ApiController
                 return;
             }
 
-            if ($method !== 'GET' && !$this->isAuthorizedRequest()) {
+            if (!in_array($method, ['GET', 'HEAD'], true) && !$this->isAuthorizedRequest()) {
                 $this->sendJson([
                     'ok' => false,
                     'error' => 'Forbidden: cross-origin or missing X-Better-Tinker header.',
@@ -95,14 +109,15 @@ final class ApiController
 
             // Handled before the match so an unchanged symbol table can be
             // revalidated with a cheap 304 instead of rebuilding the payload.
-            if ($method === 'GET' && $uriPath === '/api/symbols') {
-                $this->serveSymbols();
+            $readMethod = $method === 'HEAD' ? 'GET' : $method;
+            if ($readMethod === 'GET' && $uriPath === '/api/symbols') {
+                $this->serveSymbols($method === 'HEAD');
                 return;
             }
 
             $response = match (true) {
-                $method === 'GET' && $uriPath === '/api/status' => $this->status($refresh),
-                $method === 'GET' && $uriPath === '/api/containers' => $this->containers($refresh),
+                $readMethod === 'GET' && $uriPath === '/api/status' => $this->status($refresh),
+                $readMethod === 'GET' && $uriPath === '/api/containers' => $this->containers($refresh),
                 $method === 'POST' && $uriPath === '/api/fs/browse' => $this->browseFilesystem($body),
                 $method === 'POST' && $uriPath === '/api/introspect' => $this->introspect($body),
                 $method === 'POST' && $uriPath === '/api/execute' => $this->execute($body),
@@ -111,7 +126,7 @@ final class ApiController
                 default => $this->notFound($uriPath),
             };
 
-            $this->sendJson($response);
+            $this->sendJson($response, 200, $method === 'HEAD');
         } catch (\InvalidArgumentException $e) {
             $this->sendJson([
                 'ok' => false,
@@ -172,7 +187,7 @@ final class ApiController
      * computed from the cached payload's file stamp (not from the generated
      * response), so a revalidating client gets a 304 without the full work.
      */
-    private function serveSymbols(): void
+    private function serveSymbols(bool $headOnly = false): void
     {
         $etag = $this->symbolsEtag();
         header('Cache-Control: private, no-cache');
@@ -192,19 +207,27 @@ final class ApiController
             header('ETag: ' . $freshEtag, true);
         }
 
-        $this->sendJson($response);
+        $this->sendJson($response, 200, $headOnly);
     }
 
     private function symbolsEtag(): string
     {
         $cacheFile = $this->phpSymbolsCacheFile();
-        $stamp = is_file($cacheFile)
+        $extHash = $this->loadedExtensionsHash();
+        $extFile = $cacheFile . '.ext';
+        $cachedExt = is_file($extFile) ? trim((string) @file_get_contents($extFile)) : '';
+        $stamp = (is_file($cacheFile) && $cachedExt === $extHash)
             ? ((int) @filemtime($cacheFile) . '-' . (int) @filesize($cacheFile))
             : 'cold';
+
+        return 'W/"symbols-' . md5(PHP_VERSION . '|' . $extHash . '|' . $stamp) . '"';
+    }
+
+    private function loadedExtensionsHash(): string
+    {
         $extensions = get_loaded_extensions();
         sort($extensions);
-
-        return 'W/"symbols-' . md5(PHP_VERSION . '|' . implode(',', $extensions) . '|' . $stamp) . '"';
+        return md5(implode(',', $extensions));
     }
 
     /**
@@ -234,7 +257,10 @@ final class ApiController
     private function getPhpBuiltinSymbols(): array
     {
         $cacheFile = $this->phpSymbolsCacheFile();
-        if (is_file($cacheFile)) {
+        $extHash = $this->loadedExtensionsHash();
+        $extFile = $cacheFile . '.ext';
+        $cachedExt = is_file($extFile) ? trim((string) @file_get_contents($extFile)) : '';
+        if (is_file($cacheFile) && $cachedExt === $extHash) {
             $cached = json_decode((string) @file_get_contents($cacheFile), true);
             if (is_array($cached) && !empty($cached['functions'])) {
                 return $cached;
@@ -322,6 +348,8 @@ final class ApiController
                 @unlink($tmpFile);
             } else {
                 @chmod($cacheFile, 0600);
+                @file_put_contents($extFile, $extHash, LOCK_EX);
+                @chmod($extFile, 0600);
             }
         }
 
@@ -529,12 +557,23 @@ final class ApiController
         if ($path === '') {
             return '';
         }
-        if (!str_starts_with($path, '/')) {
+
+        $drivePrefix = '';
+        if (preg_match('/^([A-Za-z]:)(?:\/(.*))?$/', $path, $dm) === 1) {
+            $drivePrefix = $dm[1];
+            $path = '/' . ($dm[2] ?? '');
+        } elseif (!str_starts_with($path, '/')) {
             $cwd = getcwd();
             if ($cwd === false || $cwd === '') {
                 return '';
             }
-            $path = rtrim(str_replace('\\', '/', $cwd), '/') . '/' . $path;
+            $cwdNorm = rtrim(str_replace('\\', '/', $cwd), '/');
+            if (preg_match('/^([A-Za-z]:)(\/.*)$/', $cwdNorm, $cm) === 1) {
+                $drivePrefix = $cm[1];
+                $path = $cm[2] . '/' . $path;
+            } else {
+                $path = $cwdNorm . '/' . $path;
+            }
         }
 
         $stack = [];
@@ -549,7 +588,7 @@ final class ApiController
             $stack[] = $segment;
         }
 
-        return '/' . implode('/', $stack);
+        return $drivePrefix . '/' . implode('/', $stack);
     }
 
     private function isWithinBrowseRoots(string $path): bool
@@ -607,29 +646,24 @@ final class ApiController
         }
 
         $driver = $target['driver'];
-        $state = $this->storage->load();
-        $recent = is_array($state['recentProjects'] ?? null) ? $state['recentProjects'] : [];
-
         $key = $driver === 'docker'
             ? ('docker:' . $target['dockerContainer'] . ':' . $target['dockerWorkdir'])
             : ('local:' . $target['projectPath']);
 
         if (($driver === 'local' && $target['projectPath'] !== '') || ($driver === 'docker' && $target['dockerContainer'] !== '')) {
-            $recent = array_values(array_filter($recent, static fn($r) => ($r['key'] ?? '') !== $key));
-            array_unshift($recent, [
-                'key' => $key,
-                'driver' => $driver,
-                'projectPath' => $target['projectPath'],
-                'dockerContainer' => $target['dockerContainer'],
-                'dockerWorkdir' => $target['dockerWorkdir'],
-                'label' => $driver === 'docker'
-                    ? ('Docker · ' . $target['dockerContainer'] . ' (' . ($target['dockerWorkdir'] !== '' ? $target['dockerWorkdir'] : '/var/www/html') . ')')
-                    : (basename($target['projectPath']) . ' — ' . $target['projectPath']),
-                'is_laravel' => (bool) ($info['is_laravel'] ?? false),
-                'laravel_version' => $info['laravel_version'] ?? null,
-            ]);
             try {
-                $this->storage->save(['recentProjects' => array_slice($recent, 0, 12)]);
+                $this->storage->recordRecentProject([
+                    'key' => $key,
+                    'driver' => $driver,
+                    'projectPath' => $target['projectPath'],
+                    'dockerContainer' => $target['dockerContainer'],
+                    'dockerWorkdir' => $target['dockerWorkdir'],
+                    'label' => $driver === 'docker'
+                        ? ('Docker · ' . $target['dockerContainer'] . ' (' . ($target['dockerWorkdir'] !== '' ? $target['dockerWorkdir'] : '/var/www/html') . ')')
+                        : (basename($target['projectPath']) . ' — ' . $target['projectPath']),
+                    'is_laravel' => (bool) ($info['is_laravel'] ?? false),
+                    'laravel_version' => $info['laravel_version'] ?? null,
+                ], 12);
             } catch (\RuntimeException $e) {
                 // Recent projects are a convenience; introspection already succeeded.
             }
@@ -723,7 +757,7 @@ final class ApiController
 
         if ($driver === 'docker') {
             $output = $this->dockerRunner->run($payload, $dockerContainer, $dockerWorkdir, null, $timeout, $runId);
-            $targetLabel = 'Docker: ' . ($dockerContainer ?: 'unknown');
+            $targetLabel = 'Docker · ' . ($dockerContainer ?: 'unknown');
         } else {
             $output = $this->localRunner->run($payload, $projectPath !== '' ? $projectPath : null, $phpBinary !== '' ? $phpBinary : null, $timeout, $runId);
             $targetLabel = $projectPath !== '' ? basename($projectPath) : 'PHP Playground';
@@ -873,10 +907,27 @@ final class ApiController
         $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
         $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
         if ($origin !== '' && $host !== '') {
-            $originHost = (string) (parse_url($origin, PHP_URL_HOST) ?? '');
-            $originPort = parse_url($origin, PHP_URL_PORT);
-            $expected = $originPort !== null ? ($originHost . ':' . $originPort) : $originHost;
-            if (strcasecmp($expected, $host) !== 0 && strcasecmp($originHost, $host) !== 0) {
+            $originParts = parse_url($origin);
+            $hostParts = parse_url('http://' . $host);
+            if (!is_array($originParts) || !is_array($hostParts)) {
+                return false;
+            }
+            $originHost = (string) ($originParts['host'] ?? '');
+            $hostName = (string) ($hostParts['host'] ?? '');
+            if ($originHost === '' || $hostName === '' || strcasecmp($originHost, $hostName) !== 0) {
+                return false;
+            }
+
+            $originScheme = strtolower((string) ($originParts['scheme'] ?? 'http'));
+            $originPort = $originParts['port'] ?? null;
+            $effectiveOriginPort = $originPort ?? ($originScheme === 'https' ? 443 : 80);
+            $hostPort = $hostParts['port'] ?? null;
+
+            if ($hostPort !== null) {
+                if ((int) $effectiveOriginPort !== (int) $hostPort) {
+                    return false;
+                }
+            } elseif ($originPort !== null && (int) $originPort !== ($originScheme === 'https' ? 443 : 80)) {
                 return false;
             }
         }
@@ -920,7 +971,7 @@ final class ApiController
      *
      * @param array<string, mixed> $response
      */
-    private function sendJson(array $response, int $status = 200): void
+    private function sendJson(array $response, int $status = 200, bool $headOnly = false): void
     {
         // Only override when an explicit non-200 status is requested: handlers
         // may already have set 404/422 and the default web status is 200.
@@ -937,6 +988,10 @@ final class ApiController
         // Always vary on encoding, even when this particular response is not
         // compressed, so shared caches never serve gzip bytes to a plain client.
         header('Vary: Accept-Encoding');
+        if ($headOnly) {
+            header('Content-Length: ' . strlen($json));
+            return;
+        }
         if (strlen($json) > 1024 && str_contains($accept, 'gzip') && function_exists('gzencode')) {
             $compressed = gzencode($json, 6);
             if ($compressed !== false) {

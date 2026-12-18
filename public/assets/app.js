@@ -85,6 +85,8 @@
   let activeRunId = null;
   let activeAbortController = null;
   let pendingAutoRun = false;
+  let introspectSeq = 0;
+  const tabOutputs = new Map();
 
   const $ = (id) => document.getElementById(id);
 
@@ -122,6 +124,7 @@
     btnOpenEnvModal: $('btnOpenEnvModal'),
     envDot: $('envDot'),
     envLabel: $('envLabel'),
+    btnRefreshIntrospection: $('btnRefreshIntrospection'),
     btnOpenPalette: $('btnOpenPalette'),
     paletteModal: $('paletteModal'),
     paletteInput: $('paletteInput'),
@@ -156,6 +159,7 @@
     queriesFilterBar: $('queriesFilterBar'),
     querySearchInput: $('querySearchInput'),
     modelsContent: $('modelsContent'),
+    modelFilterBar: $('modelFilterBar'),
     modelSearchInput: $('modelSearchInput'),
     libraryDrawer: $('libraryDrawer'),
     btnCloseDrawer: $('btnCloseDrawer'),
@@ -169,6 +173,8 @@
     segModeLocal: $('segModeLocal'),
     segModeDocker: $('segModeDocker'),
     sectionPhpBin: $('sectionPhpBin'),
+    sectionPlayground: $('sectionPlayground'),
+    btnApplyPlayground: $('btnApplyPlayground'),
     sectionLocalFolder: $('sectionLocalFolder'),
     sectionDocker: $('sectionDocker'),
     phpBinarySelect: $('phpBinarySelect'),
@@ -366,9 +372,16 @@
       switch (val.__type) {
         case 'array': return `array(${val.count})`;
         case 'eloquent_model': return `${shortClass(val.class)} #${val.key ?? '?'}`;
-        case 'collection': return `Collection(${val.count})`;
+        case 'collection': return val.count != null ? `Collection(${val.count})` : 'Collection(…)';
         case 'datetime': return val.formatted || val.iso;
         case 'enum': return `${shortClass(val.class)}::${val.name}`;
+        case 'special_float': return String(val.value);
+        case 'binary': return `binary(${val.length ?? 0}B)`;
+        case 'resource': return `resource(${val.resource_type || 'unknown'})`;
+        case 'circular_ref': return `*circular ${shortClass(val.class)}*`;
+        case 'array_summary': return `array(${val.count ?? 0})`;
+        case 'object_summary': return `${shortClass(val.class)}#${val.object_id ?? '?'} {…}`;
+        case 'uninitialized': return 'uninitialized';
         case 'object': return val.string_preview ? `${shortClass(val.class)}("${val.string_preview}")` : `${shortClass(val.class)} {…}`;
         default: return JSON.stringify(val).slice(0, 56);
       }
@@ -537,6 +550,7 @@
         monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI, () => triggerAutocomplete(true));
         monacoEditor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Space, () => triggerAutocomplete(true));
         monacoEditor.addCommand(monaco.KeyMod.WinCtrl | monaco.KeyCode.Space, () => triggerAutocomplete(true));
+        monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Space, () => triggerAutocomplete(true));
 
         // Intercept navigation keys when Better Tinker's autocomplete popup is visible
         monacoEditor.onKeyDown((e) => {
@@ -883,9 +897,11 @@
     els.paletteInput.focus();
   }
 
-  function closePalette() {
+  function closePalette(restoreFocus = true) {
     els.paletteModal.style.display = 'none';
-    els.codeInput.focus({ preventScroll: true });
+    if (restoreFocus) {
+      focusEditor();
+    }
   }
 
   function filterPalette() {
@@ -914,7 +930,7 @@
     els.paletteList.querySelectorAll('.palette-item').forEach((el) => {
       el.addEventListener('click', () => {
         const item = state.paletteItems[Number(el.dataset.idx || 0)];
-        closePalette();
+        closePalette(false);
         item?.run();
       });
     });
@@ -955,61 +971,66 @@
     state.acReplaceRange = result.replaceRange;
 
     const popupEstHeight = Math.min(268, state.acItems.length * 31 + 12);
-    let top = 24;
-    let left = 24;
+    const viewW = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const viewH = window.innerHeight || document.documentElement.clientHeight || 768;
+    let caretTop = 80;
+    let caretBottom = 104;
+    let rawLeft = 24;
     let popupWidth = 420;
 
     if (monacoEditor && els.editorStage) {
       const model = monacoEditor.getModel();
       const stageRect = els.editorStage.getBoundingClientRect();
       const monacoRect = els.monacoContainer.getBoundingClientRect();
-      popupWidth = Math.min(420, Math.max(240, Math.floor(stageRect.width - 16)));
+      popupWidth = Math.min(420, Math.max(240, Math.floor(Math.min(stageRect.width, viewW) - 16)));
       const startPos = model ? model.getPositionAt(result.replaceRange[0]) : monacoEditor.getPosition();
       const vis = startPos ? monacoEditor.getScrolledVisiblePosition(startPos) : null;
       if (vis) {
-        const offsetTop = monacoRect.top - stageRect.top;
-        const offsetLeft = monacoRect.left - stageRect.left;
-        const relTop = offsetTop + vis.top;
-        const relBottom = relTop + vis.height;
-        const relLeft = offsetLeft + vis.left;
-
-        top = relBottom + 4;
-        if (relBottom + popupEstHeight > stageRect.height && relTop - popupEstHeight - 4 >= 0) {
-          top = relTop - popupEstHeight - 4;
-        }
-        left = Math.max(8, Math.min(Math.max(8, stageRect.width - popupWidth - 8), relLeft));
+        caretTop = monacoRect.top + vis.top;
+        caretBottom = caretTop + vis.height;
+        rawLeft = monacoRect.left + vis.left;
       } else {
-        left = Math.max(8, Math.min(Math.max(8, stageRect.width - popupWidth - 8), left));
+        caretTop = stageRect.top + 24;
+        caretBottom = caretTop + 20;
+        rawLeft = stageRect.left + 24;
       }
-    } else {
+    } else if (els.codeCanvas) {
+      const canvasRect = els.codeCanvas.getBoundingClientRect();
       const before = fullCode.slice(0, result.replaceRange[0]);
       const lines = before.split('\n');
       const lineIdx = lines.length - 1;
       const colLen = (lines[lineIdx] || '').replace(/\t/g, '    ').length;
       const lh = lineHeightPx();
       const cw = charWidthPx();
+      const sTop = els.codeCanvas.scrollTop;
+      const sLeft = els.codeCanvas.scrollLeft;
 
-      const sTop = els.codeCanvas ? els.codeCanvas.scrollTop : 0;
-      const sLeft = els.codeCanvas ? els.codeCanvas.scrollLeft : 0;
-      const viewW = els.codeCanvas ? els.codeCanvas.clientWidth : els.codeInput.clientWidth;
-      const viewH = els.codeCanvas ? els.codeCanvas.clientHeight : els.codeInput.clientHeight;
-      popupWidth = Math.min(420, Math.max(240, Math.floor(viewW - 16)));
-
-      const caretBottom = 16 + (lineIdx + 1) * lh;
-      const caretTop = 16 + lineIdx * lh;
-
-      top = caretBottom + 4;
-      if (caretBottom + popupEstHeight > sTop + viewH && caretTop - popupEstHeight - 4 >= sTop) {
-        top = caretTop - popupEstHeight - 4;
-      }
-
-      const rawLeft = 16 + colLen * cw;
-      left = Math.max(sLeft + 8, Math.min(sLeft + Math.max(8, viewW - popupWidth - 8), rawLeft));
+      popupWidth = Math.min(420, Math.max(240, Math.floor(Math.min(canvasRect.width, viewW) - 16)));
+      caretTop = canvasRect.top + 16 + lineIdx * lh - sTop;
+      caretBottom = caretTop + lh;
+      rawLeft = canvasRect.left + 16 + colLen * cw - sLeft;
     }
 
+    const spaceBelow = Math.max(0, viewH - caretBottom - 12);
+    const spaceAbove = Math.max(0, caretTop - 12);
+    let placeAbove = false;
+    let availHeight = spaceBelow;
+
+    if (spaceBelow < popupEstHeight && spaceAbove > spaceBelow) {
+      placeAbove = true;
+      availHeight = spaceAbove;
+    }
+
+    const clampedMaxHeight = Math.max(110, Math.min(268, Math.floor(availHeight)));
+    const actualHeight = Math.min(popupEstHeight, clampedMaxHeight);
+    let top = placeAbove ? (caretTop - actualHeight - 4) : (caretBottom + 4);
+    top = Math.max(8, Math.min(Math.max(8, viewH - actualHeight - 8), top));
+    const left = Math.max(8, Math.min(Math.max(8, viewW - popupWidth - 8), rawLeft));
+
     els.acPopup.style.width = `${popupWidth}px`;
-    els.acPopup.style.top = `${top}px`;
-    els.acPopup.style.left = `${left}px`;
+    els.acPopup.style.maxHeight = `${clampedMaxHeight}px`;
+    els.acPopup.style.top = `${Math.round(top)}px`;
+    els.acPopup.style.left = `${Math.round(left)}px`;
     renderAutocompletePopup();
     els.acPopup.style.display = 'block';
   }
@@ -1151,6 +1172,8 @@
   }
 
   function closeAutocomplete() {
+    clearTimeout(acTriggerTimer);
+    acTriggerTimer = null;
     els.acPopup.style.display = 'none';
     state.acItems = [];
     state.acReplaceRange = null;
@@ -1250,22 +1273,62 @@
         input.select();
       });
     });
+    els.scratchTabs.querySelector('.tab-item.active')?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest'
+    });
     updateBreadcrumb();
+  }
+
+  function saveTabOutputState(tabId) {
+    if (!tabId) return;
+    tabOutputs.set(tabId, {
+      lastResult: state.lastResult,
+      magicByLine: state.magicByLine,
+      errorLine: state.errorLine
+    });
+  }
+
+  function restoreTabOutputState(tabId) {
+    const saved = tabOutputs.get(tabId);
+    if (saved && saved.lastResult) {
+      state.lastResult = saved.lastResult;
+      state.magicByLine = saved.magicByLine || {};
+      state.errorLine = saved.errorLine || null;
+      output.renderOutput(saved.lastResult);
+    } else {
+      state.lastResult = null;
+      state.magicByLine = {};
+      state.errorLine = null;
+      output.clearOutput('Ready to evaluate', 'Run your PHP or Laravel code to inspect return values, inline //? results, and SQL queries.');
+    }
   }
 
   function switchTab(id) {
     const cur = getActiveTab();
-    if (cur) cur.code = getEditorValue();
+    if (cur) {
+      cur.code = getEditorValue();
+      saveTabOutputState(cur.id);
+    }
+    closeAutocomplete();
+    clearTimeout(autoRunTimer);
+    autoRunTimer = null;
     state.activeTabId = id;
     const next = getActiveTab();
     if (next) {
       setEditorValue(next.code ?? "<?php\n\n", true);
-      state.magicByLine = {};
-      state.errorLine = null;
       state.activeCursorLine = 1;
+      restoreTabOutputState(next.id);
       renderEditorOverlay();
       els.scratchTabs.querySelectorAll('.tab-item').forEach((item) => {
-        item.classList.toggle('active', item.dataset.id === id);
+        const isActive = item.dataset.id === next.id;
+        item.classList.toggle('active', isActive);
+        item.setAttribute('aria-selected', String(isActive));
+        item.setAttribute('tabindex', isActive ? '0' : '-1');
+      });
+      els.scratchTabs.querySelector('.tab-item.active')?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest'
       });
       updateBreadcrumb();
       scheduleSave();
@@ -1274,7 +1337,13 @@
 
   function addTab(title = null, code = null) {
     const cur = getActiveTab();
-    if (cur) cur.code = getEditorValue();
+    if (cur) {
+      cur.code = getEditorValue();
+      saveTabOutputState(cur.id);
+    }
+    closeAutocomplete();
+    clearTimeout(autoRunTimer);
+    autoRunTimer = null;
     const id = 'tab-' + Date.now();
     state.tabs.push({
       id,
@@ -1283,9 +1352,8 @@
     });
     state.activeTabId = id;
     setEditorValue(getActiveTab().code, true);
-    state.magicByLine = {};
-    state.errorLine = null;
     state.activeCursorLine = 1;
+    restoreTabOutputState(id);
     renderTabs();
     renderEditorOverlay();
     focusEditor();
@@ -1296,10 +1364,17 @@
     if (state.tabs.length <= 1) return;
     const idx = state.tabs.findIndex((t) => t.id === id);
     if (idx === -1) return;
+    const closingActive = state.activeTabId === id;
+    tabOutputs.delete(id);
     state.tabs.splice(idx, 1);
-    if (state.activeTabId === id) {
+    if (closingActive) {
+      closeAutocomplete();
+      clearTimeout(autoRunTimer);
+      autoRunTimer = null;
       state.activeTabId = state.tabs[Math.max(0, idx - 1)].id;
       setEditorValue(getActiveTab().code, true);
+      state.activeCursorLine = 1;
+      restoreTabOutputState(state.activeTabId);
     }
     renderTabs();
     renderEditorOverlay();
@@ -1413,15 +1488,20 @@
 
   function flushSaveNow() {
     if (!state.loaded) return;
-    if (!saveTimer && !dirty && !saveInFlight) return;
+    if (!saveTimer && !saveRetryTimer && !dirty && !saveInFlight) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
+    }
+    if (saveRetryTimer) {
+      clearTimeout(saveRetryTimer);
+      saveRetryTimer = null;
     }
     if (!saveInFlight) {
       enqueueSave({ keepalive: true });
       return;
     }
+    if (!dirty) return;
     // A request is already in flight and may not survive the unload: send the
     // latest snapshot too. The server merge keeps the newer write per entity.
     try {
@@ -1523,6 +1603,7 @@
       return;
     }
 
+    const runTabId = state.activeTabId;
     activeRunId = 'bt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
     activeAbortController = new AbortController();
     state.isRunning = true;
@@ -1552,9 +1633,13 @@
       }
 
       if (res.is_empty) {
-        state.magicByLine = {};
-        state.errorLine = null;
-        renderEditorOverlay();
+        tabOutputs.delete(runTabId);
+        if (state.activeTabId === runTabId) {
+          state.lastResult = null;
+          state.magicByLine = {};
+          state.errorLine = null;
+          renderEditorOverlay();
+        }
         return;
       }
 
@@ -1567,18 +1652,30 @@
         }
       }
       const executedLines = code.split('\n');
-      state.lastResult = res;
-      state.magicByLine = {};
+      const nextMagic = {};
       for (const m of (res.magic || [])) {
-        state.magicByLine[editorLine(m.line)] = {
+        nextMagic[editorLine(m.line)] = {
           ...m,
           sourceText: (executedLines[m.line - 1] || '').trim()
         };
       }
-      state.errorLine = res.exception ? Number(res.exception.line || 1) : null;
+      const nextErrLine = res.exception ? Number(res.exception.line || 1) : null;
 
-      renderEditorOverlay();
-      output.renderOutput(res);
+      if (state.tabs.some((t) => t.id === runTabId)) {
+        tabOutputs.set(runTabId, {
+          lastResult: res,
+          magicByLine: nextMagic,
+          errorLine: nextErrLine
+        });
+      }
+
+      if (state.activeTabId === runTabId) {
+        state.lastResult = res;
+        state.magicByLine = nextMagic;
+        state.errorLine = nextErrLine;
+        renderEditorOverlay();
+        output.renderOutput(res);
+      }
 
       if (!isAuto && !isEffectivelyEmptyPhp(code)) {
         const targetLabel = currentTargetShortName();
@@ -1618,6 +1715,7 @@
   }
 
   function clearOutput() {
+    tabOutputs.delete(state.activeTabId);
     state.lastResult = null;
     state.magicByLine = {};
     state.errorLine = null;
@@ -1635,7 +1733,7 @@
     if (state.preferences.projectPath) {
       return state.preferences.projectPath.split('/').filter(Boolean).pop() || state.preferences.projectPath;
     }
-    return 'Playground';
+    return 'PHP Playground';
   }
 
   function updateEnvPill() {
@@ -1649,9 +1747,10 @@
     }
 
     if (!state.preferences.projectPath) {
-      const ver = state.phpBinaries[0]?.version ? state.phpBinaries[0].version.split('.').slice(0, 2).join('.') : '';
+      const selectedBin = state.phpBinaries.find((b) => b.path === state.preferences.phpBinary) || state.phpBinaries[0];
+      const ver = selectedBin?.version ? selectedBin.version.split('.').slice(0, 2).join('.') : '';
       els.envDot.className = 'status-dot';
-      els.envLabel.textContent = `PHP ${ver} Playground`;
+      els.envLabel.textContent = ver ? `PHP ${ver} Playground` : 'PHP Playground';
       return;
     }
 
@@ -1663,8 +1762,13 @@
   }
 
   async function introspectTarget(notify = false, refresh = false) {
+    const seq = ++introspectSeq;
     const isDocker = state.preferences.driver === 'docker';
-    if ((isDocker && !state.preferences.dockerContainer) || (!isDocker && !state.preferences.projectPath)) {
+    const isConnected = isDocker ? Boolean(state.preferences.dockerContainer) : Boolean(state.preferences.projectPath);
+    if (els.modelFilterBar) {
+      els.modelFilterBar.hidden = !isConnected;
+    }
+    if (!isConnected) {
       state.introspection = { is_laravel: false, models: [], enums: [], classes: [], facades: {}, tables: [], config_keys: [], routes: [], laravel_version: null };
       els.badgeModels.style.display = 'none';
       updateEnvPill();
@@ -1681,6 +1785,7 @@
         dockerWorkdir: state.preferences.dockerWorkdir,
         refresh
       });
+      if (seq !== introspectSeq) return false;
       if (!info || info.ok === false || info.error) {
         throw new Error((info && info.error) || 'Introspection failed');
       }
@@ -1695,6 +1800,7 @@
       }
       return true;
     } catch (err) {
+      if (seq !== introspectSeq) return false;
       if (notify) showToast(err.message);
       updateEnvPill();
       return false;
@@ -1770,11 +1876,42 @@
   // ---------------------------------------------------------------------------
   // Environment Modal & Folder Picker
   // ---------------------------------------------------------------------------
+  function renderRecentProjects() {
+    if (!els.recentProjectsRow) return;
+    const recents = (state.recentProjects || []).filter((r) => r && ((r.driver === 'local' && r.projectPath) || (r.driver === 'docker' && r.dockerContainer)));
+    if (!recents.length) {
+      els.recentProjectsRow.style.display = 'none';
+      els.recentProjectsRow.innerHTML = '';
+      return;
+    }
+    els.recentProjectsRow.style.display = 'flex';
+    els.recentProjectsRow.innerHTML = recents.slice(0, 6).map((r, idx) => `
+      <button class="schema-chip recent-chip" data-idx="${idx}" type="button" title="${escapeHtml(r.label || r.projectPath || r.dockerContainer)}">Recent: ${escapeHtml(r.driver === 'docker' ? `Docker · ${r.dockerContainer}` : (r.projectPath.split('/').filter(Boolean).pop() || r.projectPath))}</button>
+    `).join('');
+    els.recentProjectsRow.querySelectorAll('.recent-chip').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const entry = recents[Number(btn.dataset.idx || 0)];
+        if (!entry) return;
+        if (entry.driver === 'docker') {
+          state.preferences.driver = 'docker';
+          state.preferences.dockerContainer = entry.dockerContainer || '';
+          state.preferences.dockerWorkdir = entry.dockerWorkdir || '/var/www/html';
+          els.envModal.style.display = 'none';
+          scheduleSave();
+          await introspectTarget(true);
+        } else {
+          await applyLocalProject(entry.projectPath);
+        }
+      });
+    });
+  }
+
   async function openEnvModal() {
     if (state.preferences.driver === 'docker') setEnvModalMode('docker');
     else if (state.preferences.projectPath) setEnvModalMode('local');
     else setEnvModalMode('playground');
 
+    renderRecentProjects();
     els.envModal.style.display = 'flex';
     if (state.envModalMode === 'local') {
       await browseToPath(state.preferences.projectPath || '');
@@ -1790,6 +1927,9 @@
     els.segModeDocker.classList.toggle('active', mode === 'docker');
 
     els.sectionPhpBin.style.display = mode === 'docker' ? 'none' : 'flex';
+    if (els.sectionPlayground) {
+      els.sectionPlayground.style.display = mode === 'playground' ? 'flex' : 'none';
+    }
     els.sectionLocalFolder.style.display = mode === 'local' ? 'flex' : 'none';
     els.sectionDocker.style.display = mode === 'docker' ? 'flex' : 'none';
   }
@@ -1829,14 +1969,22 @@
       ? dirs.map((d) => `
           <div class="dir-row" data-path="${escapeHtml(d.path)}">
             <span class="dir-row-left">${folderSvg}<span>${escapeHtml(d.name)}</span></span>
-            ${d.is_laravel ? '<span class="badge-laravel">Laravel</span>' : ''}
+            <span class="dir-row-actions">
+              ${d.is_laravel ? '<span class="badge-laravel">Laravel</span>' : ''}
+              <button class="btn-ghost-sm btn-dir-connect" data-path="${escapeHtml(d.path)}" type="button">Connect</button>
+            </span>
           </div>
         `).join('')
       : `<div style="padding:28px 16px;text-align:center;color:var(--fg-muted);">${res.is_laravel ? 'Ready to connect this Laravel project folder.' : 'No subdirectories in this folder.'}</div>`;
 
     els.browserDirList.querySelectorAll('.dir-row').forEach((row) => {
       row.addEventListener('click', () => browseToPath(row.dataset.path, true));
-      row.addEventListener('dblclick', () => applyLocalProject(row.dataset.path));
+    });
+    els.browserDirList.querySelectorAll('.btn-dir-connect').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyLocalProject(btn.dataset.path);
+      });
     });
   }
 
@@ -2056,12 +2204,24 @@
         e.preventDefault();
         executeSelectedCode();
       } else if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'k' || (e.shiftKey && e.key.toLowerCase() === 'p'))) {
+        if (els.envModal.style.display !== 'none' || els.snippetModal.style.display !== 'none') return;
         e.preventDefault();
         if (els.paletteModal.style.display !== 'none') closePalette();
         else openPalette();
       } else if (e.key === 'Escape' && els.paletteModal.style.display !== 'none') {
         e.preventDefault();
         closePalette();
+      } else if (
+        e.key === 'Escape'
+        && els.paletteModal.style.display === 'none'
+        && els.envModal.style.display === 'none'
+        && els.snippetModal.style.display === 'none'
+        && els.libraryDrawer.style.display !== 'none'
+      ) {
+        e.preventDefault();
+        els.libraryDrawer.style.display = 'none';
+        els.btnLibraryToggle.classList.remove('active');
+        focusEditor();
       }
     });
 
@@ -2081,8 +2241,14 @@
         const visible = modal.style.display !== 'none';
         if (visible === wasVisible) return;
         wasVisible = visible;
-        if (!visible && lastFocusedOutsideModal && document.contains(lastFocusedOutsideModal)) {
-          lastFocusedOutsideModal.focus();
+        const anyModalVisible = [els.paletteModal, els.envModal, els.snippetModal]
+          .some((m) => m && m.style.display !== 'none');
+        if (!visible && !anyModalVisible && lastFocusedOutsideModal && document.contains(lastFocusedOutsideModal)) {
+          if (lastFocusedOutsideModal === els.codeInput || (els.monacoContainer && els.monacoContainer.contains(lastFocusedOutsideModal))) {
+            focusEditor();
+          } else {
+            lastFocusedOutsideModal.focus();
+          }
         }
       }).observe(modal, { attributes: true, attributeFilter: ['style'] });
     }
@@ -2137,7 +2303,7 @@
       } else if (e.key === 'Enter') {
         e.preventDefault();
         const chosen = state.paletteItems[state.paletteIndex];
-        closePalette();
+        closePalette(false);
         chosen?.run();
       }
     });
@@ -2315,6 +2481,11 @@
 
     els.btnAutoRunToggle.addEventListener('click', () => {
       state.preferences.autoRun = !state.preferences.autoRun;
+      if (!state.preferences.autoRun) {
+        clearTimeout(autoRunTimer);
+        autoRunTimer = null;
+        pendingAutoRun = false;
+      }
       applyVisualPreferences();
       scheduleSave();
     });
@@ -2375,7 +2546,7 @@
     });
     els.librarySearchInput.addEventListener('input', debounce(renderLibraryDrawer, 120));
 
-    $('btnRefreshIntrospection').addEventListener('click', async (e) => {
+    els.btnRefreshIntrospection.addEventListener('click', async (e) => {
       const button = e.currentTarget;
       const prefs = state.preferences;
       if (!(prefs.driver === 'docker' ? prefs.dockerContainer : prefs.projectPath)) {
@@ -2398,14 +2569,18 @@
       if (e.target === els.envModal) els.envModal.style.display = 'none';
     });
 
-    els.segModePlayground.addEventListener('click', async () => {
+    els.segModePlayground.addEventListener('click', () => {
       setEnvModalMode('playground');
-      state.preferences.driver = 'local';
-      state.preferences.projectPath = '';
-      els.envModal.style.display = 'none';
-      scheduleSave();
-      await introspectTarget();
     });
+    if (els.btnApplyPlayground) {
+      els.btnApplyPlayground.addEventListener('click', async () => {
+        state.preferences.driver = 'local';
+        state.preferences.projectPath = '';
+        els.envModal.style.display = 'none';
+        scheduleSave();
+        await introspectTarget();
+      });
+    }
     els.segModeLocal.addEventListener('click', async () => {
       setEnvModalMode('local');
       await browseToPath(state.preferences.projectPath || '');
@@ -2466,6 +2641,15 @@
       els.snippetTitleInput.focus();
     });
     els.btnCloseSnippetModal.addEventListener('click', () => (els.snippetModal.style.display = 'none'));
+    els.snippetModal.addEventListener('click', (e) => {
+      if (e.target === els.snippetModal) els.snippetModal.style.display = 'none';
+    });
+    els.snippetTitleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        els.btnConfirmSaveSnippet.click();
+      }
+    });
     els.btnConfirmSaveSnippet.addEventListener('click', () => {
       const title = els.snippetTitleInput.value.trim() || `Snippet ${state.savedSnippets.length + 1}`;
       state.savedSnippets.unshift({ id: 'snip-' + Date.now(), title, code: getEditorValue() });
@@ -2479,10 +2663,14 @@
 
     els.btnClearOutput.addEventListener('click', clearOutput);
 
-    els.btnCopyResult.addEventListener('click', () => {
+    els.btnCopyResult.addEventListener('click', async () => {
       if (!state.lastResult) return;
-      navigator.clipboard?.writeText(JSON.stringify(state.lastResult, null, 2));
-      showToast('Copied JSON output');
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(state.lastResult, null, 2));
+        showToast('Copied JSON output');
+      } catch {
+        showToast('Could not copy to clipboard');
+      }
     });
 
     // Output Tabs
@@ -2515,12 +2703,26 @@
     }
 
     let dragging = false;
-    els.splitDivider.addEventListener('mousedown', () => {
+    const stopDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      els.splitDivider.classList.remove('dragging');
+      document.body.style.userSelect = '';
+      syncCanvasDimensions();
+    };
+    els.splitDivider.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
       dragging = true;
       els.splitDivider.classList.add('dragging');
       document.body.style.userSelect = 'none';
+      if (typeof els.splitDivider.setPointerCapture === 'function' && e.pointerId !== undefined) {
+        try {
+          els.splitDivider.setPointerCapture(e.pointerId);
+        } catch {
+        }
+      }
     });
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const rect = els.workspaceSplit.getBoundingClientRect();
       if (isStackedSplit()) {
@@ -2534,14 +2736,8 @@
       }
       syncCanvasDimensions();
     });
-    window.addEventListener('mouseup', () => {
-      if (dragging) {
-        dragging = false;
-        els.splitDivider.classList.remove('dragging');
-        document.body.style.userSelect = '';
-        syncCanvasDimensions();
-      }
-    });
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
   }
 
   function indentSelection(isShift) {
@@ -2626,21 +2822,35 @@
 
       const st = res.state || {};
       state.tabs = Array.isArray(st.tabs) && st.tabs.length ? st.tabs : [{ id: 'tab-1', title: 'Scratch 1', code: "<?php\n\n" }];
-      state.activeTabId = st.activeTabId || state.tabs[0].id;
+      state.activeTabId = state.tabs.some((t) => t.id === st.activeTabId) ? st.activeTabId : state.tabs[0].id;
       state.savedSnippets = st.savedSnippets || [];
       state.recentProjects = st.recentProjects || [];
       state.history = st.history || [];
       state.preferences = { ...state.preferences, ...(st.preferences || {}) };
       state.rev = Number(st.rev) || 0;
-      if (!state.preferences.fontSize || state.preferences.fontSize < 14) {
+      const loadedFontSize = Number(state.preferences.fontSize);
+      if (!Number.isFinite(loadedFontSize) || loadedFontSize < 12 || loadedFontSize > 22) {
         state.preferences.fontSize = 15;
+      } else {
+        state.preferences.fontSize = loadedFontSize;
       }
 
-      els.phpBinarySelect.innerHTML = state.phpBinaries.map((b) =>
-        `<option value="${escapeHtml(b.path)}">PHP ${escapeHtml(b.version)} (${escapeHtml(b.path)})</option>`
-      ).join('');
-      if (state.preferences.phpBinary) els.phpBinarySelect.value = state.preferences.phpBinary;
-      else if (state.phpBinaries[0]) state.preferences.phpBinary = state.phpBinaries[0].path;
+      els.phpBinarySelect.innerHTML = state.phpBinaries.length
+        ? state.phpBinaries.map((b) =>
+            `<option value="${escapeHtml(b.path)}">PHP ${escapeHtml(b.version)} (${escapeHtml(b.path)})</option>`
+          ).join('')
+        : '<option value="">System PHP (default)</option>';
+      const hasPrefBinary = state.preferences.phpBinary
+        && state.phpBinaries.some((b) => b.path === state.preferences.phpBinary);
+      if (hasPrefBinary) {
+        els.phpBinarySelect.value = state.preferences.phpBinary;
+      } else if (state.phpBinaries[0]) {
+        state.preferences.phpBinary = state.phpBinaries[0].path;
+        els.phpBinarySelect.value = state.phpBinaries[0].path;
+      } else {
+        state.preferences.phpBinary = '';
+        els.phpBinarySelect.value = '';
+      }
 
       els.dockerWorkdirInput.value = state.preferences.dockerWorkdir || '/var/www/html';
 

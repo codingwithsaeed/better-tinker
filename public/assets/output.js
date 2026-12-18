@@ -22,6 +22,12 @@
     if (value.__type === 'datetime') return value.iso || value.formatted;
     if (value.__type === 'enum') return value.value ?? value.name;
     if (value.__type === 'special_float') return value.value;
+    if (value.__type === 'binary') return `binary(${value.length ?? 0} bytes)`;
+    if (value.__type === 'resource') return `resource(${value.resource_type || 'unknown'})`;
+    if (value.__type === 'circular_ref') return `*circular ${value.class || 'Object'}#${value.object_id ?? '?'}*`;
+    if (value.__type === 'array_summary') return `array(${value.count ?? 0}) [max depth]`;
+    if (value.__type === 'object_summary') return `${value.class || 'Object'}#${value.object_id ?? '?'} [max depth]`;
+    if (value.__type === 'uninitialized') return 'uninitialized';
     if (['array', 'collection'].includes(value.__type) && isList(value)) {
       return Object.values(value.items || {}).map(toPlainValue);
     }
@@ -296,6 +302,24 @@
           } else if (value?.__type === 'enum') {
             tokens = [['class', value.class + '::' + value.name]];
             if (value.value != null) tokens.push(['number', '= ' + JSON.stringify(value.value)]);
+          } else if (value?.__type === 'special_float') {
+            tokens = [['number', String(value.value)]];
+          } else if (value?.__type === 'binary') {
+            tokens = [['meta', `binary(${value.length ?? 0} bytes)`]];
+            if (value.base64) {
+              const preview = value.base64.length > 48 ? value.base64.slice(0, 48) + '…' : value.base64;
+              tokens.push(['string', 'base64:' + preview]);
+            }
+          } else if (value?.__type === 'resource') {
+            tokens = [['meta', `resource(${value.resource_type || 'unknown'})`]];
+          } else if (value?.__type === 'circular_ref') {
+            tokens = [['meta', `*circular ${shortClass(value.class)}#${value.object_id ?? '?'}*`]];
+          } else if (value?.__type === 'array_summary') {
+            tokens = [['meta', `array(${value.count ?? 0}) [max depth]`]];
+          } else if (value?.__type === 'object_summary') {
+            tokens = [['class', shortClass(value.class)], ['meta', `#${value.object_id ?? '?'} [max depth]`]];
+          } else if (value?.__type === 'uninitialized') {
+            tokens = [['null', 'uninitialized']];
           } else {
             const css = value === null ? 'null' : typeof value === 'boolean' ? 'bool' : typeof value;
             tokens = [[css, JSON.stringify(value)]];
@@ -307,11 +331,13 @@
         const type = value.__type;
         const sequence = type === 'array' || type === 'collection';
         const fields = Object.entries(record(value));
-        const count = value.count ?? fields.length;
+        const hasExactCount = value.count !== null && value.count !== undefined;
+        const count = hasExactCount ? value.count : fields.length;
         const label = type === 'array' ? `array(${count})` :
           type === 'collection' ? shortClass(value.class) : value.class;
-        const meta = type === 'collection' ? `(${count} items)` :
-          type === 'eloquent_model' ? `#${value.key ?? 'new'} · ${value.table || ''}` : value.string_preview || '';
+        const meta = type === 'collection'
+          ? (hasExactCount ? `(${count} items)` : `(${fields.length}+ items)`)
+          : (type === 'eloquent_model' ? `#${value.key ?? 'new'} · ${value.table || ''}` : value.string_preview || '');
         const keepChildren = keep || matches(label) || (meta && matches(meta));
         const children = fields.map(([key, child]) => {
           const content = node(child, depth + 1, keepChildren || matches(key));
@@ -322,7 +348,8 @@
         if (!keepChildren && !children) return '';
         const summary = span(type === 'array' ? 'val-meta' : 'val-class', label) + (meta ? ' ' + span('val-meta', meta) : '');
         if (!fields.length) return summary + ' ' + span('val-null', sequence ? '[]' : '{}');
-        const more = value.truncated && keepChildren ? span('val-null', `… ${count - fields.length} more`) : '';
+        const moreText = hasExactCount ? `… ${Math.max(0, count - fields.length)} more` : '… more items';
+        const more = value.truncated && keepChildren ? span('val-null', moreText) : '';
         return `<details ${depth === 0 || term ? 'open' : ''}><summary class="tree-summary"><span class="tree-caret">▶</span> ${summary}</summary><div class="tree-node">${children}${more}</div></details>`;
       }
       return node(root, 0, !term);

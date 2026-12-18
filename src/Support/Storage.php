@@ -64,6 +64,7 @@ final class Storage
     {
         return $this->withLock(function () use ($patch): array {
             $current = $this->load();
+            $previousTabs = $current['tabs'];
 
             if (isset($patch['changes']) && is_array($patch['changes'])) {
                 $current = $this->applyChanges($current, $patch['changes']);
@@ -75,6 +76,22 @@ final class Storage
                 }
             }
 
+            if (!is_array($current['tabs']) || $current['tabs'] === []) {
+                $current['tabs'] = is_array($previousTabs) && $previousTabs !== []
+                    ? $previousTabs
+                    : $this->defaultState()['tabs'];
+            }
+
+            $tabIds = [];
+            foreach ($current['tabs'] as $tab) {
+                if (is_array($tab) && isset($tab['id'])) {
+                    $tabIds[(string) $tab['id']] = true;
+                }
+            }
+            if (!is_string($current['activeTabId'] ?? null) || !isset($tabIds[$current['activeTabId']])) {
+                $current['activeTabId'] = (string) ($current['tabs'][0]['id'] ?? 'tab-1');
+            }
+
             if (isset($current['history']) && is_array($current['history'])) {
                 $current['history'] = array_slice($current['history'], 0, $this->maxHistory);
             }
@@ -83,6 +100,26 @@ final class Storage
             $this->write($current);
 
             return $current;
+        });
+    }
+
+    /**
+     * Atomically record a recently used project without losing concurrent updates.
+     *
+     * @param array<string, mixed> $entry
+     * @throws \RuntimeException when the state cannot be persisted
+     */
+    public function recordRecentProject(array $entry, int $max = 12): void
+    {
+        $this->withLock(function () use ($entry, $max): void {
+            $state = $this->load();
+            $recent = is_array($state['recentProjects'] ?? null) ? $state['recentProjects'] : [];
+            $key = (string) ($entry['key'] ?? '');
+            $recent = array_values(array_filter($recent, static fn($r) => ($r['key'] ?? '') !== $key));
+            array_unshift($recent, $entry);
+            $state['recentProjects'] = array_slice($recent, 0, max(1, $max));
+            $state['rev'] = (int) ($state['rev'] ?? 0) + 1;
+            $this->write($state);
         });
     }
 
@@ -206,7 +243,11 @@ final class Storage
         }
 
         foreach ($removedIds as $id) {
-            unset($merged[$id]);
+            if (!is_string($id) && !is_int($id)) {
+                throw new \InvalidArgumentException('Removed IDs must be strings.');
+            }
+            $strId = (string) $id;
+            unset($merged[$strId], $new[$strId]);
         }
 
         $merged = $prependNew ? ($new + $merged) : ($merged + $new);
@@ -304,7 +345,7 @@ final class Storage
                 'autoRun' => false,
                 'splitDirection' => 'horizontal',
                 'theme' => 'dark',
-                'fontSize' => 13,
+                'fontSize' => 15,
             ],
         ];
     }

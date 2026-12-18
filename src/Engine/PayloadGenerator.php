@@ -181,20 +181,46 @@ if (is_string(\$__bt_pid_file) && \$__bt_pid_file !== '') {
             ];
         }
 
-        // Laravel Collection
-        if (is_a(\$val, 'Illuminate\\\\Support\\\\Collection') || is_a(\$val, 'Illuminate\\\\Support\\\\Enumerable')) {
-            \$all = method_exists(\$val, 'all') ? \$val->all() : iterator_to_array(\$val);
-            \$count = count(\$all);
-            \$slice = array_slice(\$all, 0, \$maxItems, true);
+        // Laravel Collection / LazyCollection
+        if (is_a(\$val, 'Illuminate\\\\Support\\\\LazyCollection') || (is_a(\$val, 'Illuminate\\\\Support\\\\Enumerable') && !is_a(\$val, 'Illuminate\\\\Support\\\\Collection'))) {
             \$serializedItems = [];
-            foreach (\$slice as \$k => \$v) {
+            \$idx = 0;
+            \$truncated = false;
+            foreach (\$val as \$k => \$v) {
+                if (\$idx >= \$maxItems) {
+                    \$truncated = true;
+                    break;
+                }
                 \$serializedItems[(string) \$k] = \$__bt_serialize(\$v, \$depth + 1, \$seen);
+                \$idx++;
             }
             return [
                 '__type' => 'collection',
                 'class' => \$class,
-                'count' => \$count,
-                'truncated' => \$count > \$maxItems,
+                'count' => \$truncated ? null : \$idx,
+                'truncated' => \$truncated,
+                'items' => \$serializedItems,
+            ];
+        }
+
+        if (is_a(\$val, 'Illuminate\\\\Support\\\\Collection') || is_a(\$val, 'Illuminate\\\\Support\\\\Enumerable')) {
+            \$count = method_exists(\$val, 'count') ? (int) \$val->count() : null;
+            \$serializedItems = [];
+            \$idx = 0;
+            \$truncated = false;
+            foreach (\$val as \$k => \$v) {
+                if (\$idx >= \$maxItems) {
+                    \$truncated = true;
+                    break;
+                }
+                \$serializedItems[(string) \$k] = \$__bt_serialize(\$v, \$depth + 1, \$seen);
+                \$idx++;
+            }
+            return [
+                '__type' => 'collection',
+                'class' => \$class,
+                'count' => \$count ?? (\$truncated ? null : \$idx),
+                'truncated' => \$truncated || (\$count !== null && \$count > \$maxItems),
                 'items' => \$serializedItems,
             ];
         }
@@ -246,36 +272,67 @@ if (is_string(\$__bt_pid_file) && \$__bt_pid_file !== '') {
     return (string) \$val;
 };
 
+// Format SQL bindings safely for developer inspection
+\$__bt_format_binding = static function (mixed \$binding): array {
+    if (\$binding === null) {
+        return ['sql' => 'NULL', 'plain' => null];
+    }
+    if (is_bool(\$binding)) {
+        return ['sql' => \$binding ? '1' : '0', 'plain' => \$binding];
+    }
+    if (is_int(\$binding) || is_float(\$binding)) {
+        return ['sql' => (string) \$binding, 'plain' => \$binding];
+    }
+    if (\$binding instanceof \\DateTimeInterface) {
+        \$dt = \$binding->format('Y-m-d H:i:s');
+        return ['sql' => "'" . \$dt . "'", 'plain' => \$dt];
+    }
+    if (\$binding instanceof \\BackedEnum) {
+        \$sql = is_int(\$binding->value) ? (string) \$binding->value : ("'" . addslashes((string) \$binding->value) . "'");
+        return ['sql' => \$sql, 'plain' => \$binding->value];
+    }
+    if (\$binding instanceof \\UnitEnum) {
+        return ['sql' => "'" . addslashes(\$binding->name) . "'", 'plain' => \$binding->name];
+    }
+    if (is_string(\$binding)) {
+        return ['sql' => "'" . addslashes(\$binding) . "'", 'plain' => \$binding];
+    }
+    if (is_object(\$binding) && (\$binding instanceof \\Stringable || method_exists(\$binding, '__toString'))) {
+        try {
+            \$s = (string) \$binding;
+            return ['sql' => "'" . addslashes(\$s) . "'", 'plain' => \$s];
+        } catch (\\Throwable \$_) {
+        }
+    }
+    \$label = is_object(\$binding) ? ('[' . get_class(\$binding) . ']') : ('[' . gettype(\$binding) . ']');
+    return ['sql' => "'" . addslashes(\$label) . "'", 'plain' => \$label];
+};
+
 // Interpolate SQL bindings safely for developer inspection
-\$__bt_interpolate_sql = static function (string \$sql, array \$bindings): string {
+\$__bt_interpolate_sql = static function (string \$sql, array \$bindings) use (\$__bt_format_binding): string {
     if (empty(\$bindings)) {
         return \$sql;
     }
     \$formatted = [];
     foreach (\$bindings as \$k => \$binding) {
-        if (\$binding === null) {
-            \$formatted[\$k] = 'NULL';
-        } elseif (is_bool(\$binding)) {
-            \$formatted[\$k] = \$binding ? '1' : '0';
-        } elseif (is_int(\$binding) || is_float(\$binding)) {
-            \$formatted[\$k] = (string) \$binding;
-        } elseif (\$binding instanceof \\DateTimeInterface) {
-            \$formatted[\$k] = "'" . \$binding->format('Y-m-d H:i:s') . "'";
-        } elseif (\$binding instanceof \\BackedEnum) {
-            \$formatted[\$k] = is_int(\$binding->value) ? (string) \$binding->value : ("'" . addslashes((string) \$binding->value) . "'");
-        } else {
-            \$formatted[\$k] = "'" . addslashes((string) \$binding) . "'";
-        }
+        \$formatted[\$k] = \$__bt_format_binding(\$binding)['sql'];
     }
 
     // Named vs positional bindings
     \$isAssoc = !array_is_list(\$formatted);
     if (\$isAssoc) {
+        \$namedMap = [];
         foreach (\$formatted as \$name => \$val) {
-            \$key = str_starts_with((string) \$name, ':') ? (string) \$name : (':' . \$name);
-            \$sql = str_replace(\$key, \$val, \$sql);
+            \$clean = ltrim((string) \$name, ':');
+            if (\$clean !== '') {
+                \$namedMap[\$clean] = \$val;
+            }
         }
-        return \$sql;
+        return (string) preg_replace_callback(
+            '/:([a-zA-Z_][a-zA-Z0-9_]*)\\b/',
+            static fn(array \$m): string => \$namedMap[\$m[1]] ?? \$m[0],
+            \$sql
+        );
     }
 
     \$idx = 0;
@@ -283,6 +340,8 @@ if (is_string(\$__bt_pid_file) && \$__bt_pid_file !== '') {
         return \$formatted[\$idx++] ?? '?';
     }, \$sql);
 };
+
+\$GLOBALS['__bt_laravel_booted'] = false;
 
 // Bootstrap Composer & Laravel if available in working directory
 if (is_file(\$__bt_cwd . '/vendor/autoload.php')) {
@@ -299,6 +358,7 @@ if (is_file(\$__bt_cwd . '/vendor/autoload.php')) {
                     }
                 }
                 \$__bt_laravel_booted = true;
+                \$GLOBALS['__bt_laravel_booted'] = true;
                 \$__bt_laravel_version = method_exists(\$__bt_app, 'version') ? (string) \$__bt_app->version() : null;
                 \$__bt_app_env = method_exists(\$__bt_app, 'environment') ? (string) \$__bt_app->environment() : null;
             }
@@ -361,7 +421,7 @@ if (class_exists('Symfony\\\\Component\\\\VarDumper\\\\VarDumper')) {
 // Hook Laravel SQL Query Listener (`DB::listen`)
 if (\$__bt_laravel_booted && class_exists('Illuminate\\\\Support\\\\Facades\\\\DB')) {
     try {
-        \\Illuminate\\Support\\Facades\\DB::listen(static function (object \$query) use (&\$__bt_queries, \$__bt_interpolate_sql): void {
+        \\Illuminate\\Support\\Facades\\DB::listen(static function (object \$query) use (&\$__bt_queries, \$__bt_interpolate_sql, \$__bt_format_binding): void {
             \$sql = (string) (\$query->sql ?? '');
             \$bindings = is_array(\$query->bindings ?? null) ? \$query->bindings : [];
             \$time = isset(\$query->time) ? round((float) \$query->time, 3) : 0.0;
@@ -369,7 +429,7 @@ if (\$__bt_laravel_booted && class_exists('Illuminate\\\\Support\\\\Facades\\\\D
             \$__bt_queries[] = [
                 'sql' => \$sql,
                 'interpolated_sql' => \$__bt_interpolate_sql(\$sql, \$bindings),
-                'bindings' => array_values(array_map(static fn(\$b) => is_scalar(\$b) || \$b === null ? \$b : (string) \$b, \$bindings)),
+                'bindings' => array_values(array_map(static fn(\$b) => \$__bt_format_binding(\$b)['plain'], \$bindings)),
                 'time_ms' => \$time,
                 'connection' => \$conn,
             ];
@@ -396,6 +456,7 @@ if (\$__bt_laravel_booted && class_exists('Illuminate\\\\Support\\\\Facades\\\\D
     }
     return \$val;
 };
+\$GLOBALS['__bt_record_magic'] = \$__bt_record_magic;
 
 \$__bt_boot_ms = round((microtime(true) - \$__bt_boot_start) * 1000, 2);
 
@@ -537,14 +598,19 @@ try {
     }
     \$trace = [];
     foreach (array_slice(\$__bt_ex->getTrace(), 0, 15) as \$frame) {
-        \$fFile = (string) (\$frame['file'] ?? '[internal]');
-        \$fLine = (int) (\$frame['line'] ?? 0);
+        \$rawFile = (string) (\$frame['file'] ?? '[internal]');
+        \$rawLine = (int) (\$frame['line'] ?? 0);
+        if (str_contains(\$rawFile, 'Standard input code') && \$__bt_body_base_line > 0 && \$rawLine <= \$__bt_body_base_line) {
+            continue;
+        }
+        \$fFile = \$rawFile;
+        \$fLine = \$rawLine;
         if (str_contains(\$fFile, 'Standard input code') && \$fLine > \$__bt_body_base_line) {
             \$fFile = 'Scratchpad';
             \$fLine -= \$__bt_body_base_line;
         }
         \$fn = (isset(\$frame['class']) ? (\$frame['class'] . (\$frame['type'] ?? '::')) : '') . (\$frame['function'] ?? '');
-        if (str_contains(\$fn, '{closure}')) {
+        if (str_contains(\$fn, '{closure}') || (str_starts_with(\$fn, '{closure:') && str_contains(\$fn, 'Standard input code:' . \$__bt_body_base_line))) {
             continue;
         }
         \$trace[] = [

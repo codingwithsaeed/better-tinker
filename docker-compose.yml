@@ -22,8 +22,10 @@ services:
       - "${LARAVEL_PROJECT_PATH:-./}:/workspace"
       # Persist tabs, snippets, and execution history
       - better_tinker_data:/opt/better-tinker/storage
-      # Optional access to local Docker daemon to run code inside your app container (e.g., Sail or php-fpm)
-      - /var/run/docker.sock:/var/run/docker.sock
+      # Optional: uncomment to allow Better Tinker to run code inside sibling containers
+      # (Mode 2, e.g., Sail or php-fpm). Note: mounting docker.sock grants root-equivalent
+      # access to the host Docker daemon, so leave commented unless needed.
+      # - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
 
 volumes:

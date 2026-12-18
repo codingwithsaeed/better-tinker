@@ -39,13 +39,29 @@ $auth = new \BetterTinker\Support\Auth(
     trim((string) ($config['auth_token'] ?? '')) !== '' ? (string) $config['auth_token'] : null
 );
 
-if ($auth->required()) {
+if (
+    !$auth->requiresTokenForRequest($_SERVER)
+    && isset($_SERVER['HTTP_HOST'])
+    && is_string($_SERVER['HTTP_HOST'])
+    && $_SERVER['HTTP_HOST'] !== ''
+    && !\BetterTinker\Support\Auth::isLoopbackHttpHost($_SERVER['HTTP_HOST'])
+) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo 'Forbidden: invalid Host header for local server.';
+    return true;
+}
+
+if ($auth->requiresTokenForRequest($_SERVER)) {
     // A valid GET ?token=... sets the session cookie once and redirects to a clean URL.
-    $queryToken = (string) ($_GET['token'] ?? '');
-    if ($method === 'GET' && $queryToken !== '' && $auth->checkRequest([], ['token' => $queryToken], [])) {
+    $queryToken = is_string($_GET['token'] ?? null) ? $_GET['token'] : '';
+    if ($method === 'GET' && $queryToken !== '' && $auth->checkRequest($_SERVER, ['token' => $queryToken], [])) {
+        $isSecure = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
         setcookie(\BetterTinker\Support\Auth::COOKIE_NAME, $queryToken, [
             'expires' => 0,
             'path' => '/',
+            'secure' => $isSecure,
             'httponly' => true,
             'samesite' => 'Strict',
         ]);
@@ -83,7 +99,7 @@ HTML;
  * Serve a static file with ETag/Last-Modified validators, 304 revalidation
  * and gzip. Assets revalidate instead of being re-downloaded on every load.
  */
-$serveStatic = static function (string $file): bool {
+$serveStatic = static function (string $file) use ($config, $method): bool {
     $mtime = @filemtime($file) ?: time();
     $size = @filesize($file) ?: 0;
     $etag = 'W/"' . dechex($mtime) . '-' . dechex($size) . '"';
@@ -120,12 +136,17 @@ $serveStatic = static function (string $file): bool {
     };
     header('Content-Type: ' . $mime);
 
+    if ($method === 'HEAD') {
+        header('Content-Length: ' . $size);
+        return true;
+    }
+
     $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''));
     $compressible = in_array($ext, ['html', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'map'], true);
     if ($compressible && $size > 1024 && str_contains($accept, 'gzip') && function_exists('gzencode')) {
         // Cache compressed assets on disk: re-gzipping ~2MB of Monaco on every
         // request is wasted CPU. The key includes mtime+size, so edits miss.
-        $cacheDir = rtrim(getenv('BETTER_TINKER_STORAGE_DIR') ?: (__DIR__ . '/storage'), '/') . '/http-cache';
+        $cacheDir = rtrim((string) ($config['storage_dir'] ?? (__DIR__ . '/storage')), '/\\') . '/http-cache';
         $gzPath = $cacheDir . '/' . sha1($file . '|' . $mtime . '|' . $size) . '.gz';
         $compressed = is_file($gzPath) ? @file_get_contents($gzPath) : false;
 

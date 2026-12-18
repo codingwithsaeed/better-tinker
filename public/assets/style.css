@@ -169,6 +169,10 @@ html, body {
   color: var(--fg);
 }
 
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
 :focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
@@ -528,7 +532,7 @@ button, input, select {
 .spinner {
   width: 12px;
   height: 12px;
-  border: 2px solid rgba(255, 255, 255, 0.9);
+  border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
@@ -913,10 +917,10 @@ button, input, select {
    VS Code IntelliSense Autocomplete Popup
 -------------------------------------------------------------------------- */
 .autocomplete-popup {
-  position: absolute;
-  z-index: 45;
+  position: fixed;
+  z-index: 55;
   width: 420px;
-  max-width: calc(100% - 16px);
+  max-width: calc(100vw - 16px);
   max-height: 268px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1538,6 +1542,21 @@ details[open] > summary .tree-caret {
   background: var(--bg-island-header);
 }
 
+.model-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-filter-bar[hidden] {
+  display: none;
+}
+
+.model-filter-bar #modelSearchInput {
+  flex: 1;
+  min-width: 0;
+}
+
 .library-actions {
   display: flex;
   align-items: center;
@@ -1683,13 +1702,18 @@ details[open] > summary .tree-caret {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 7vh;
+  overflow-y: auto;
+  padding: 6vh 12px 24px;
   z-index: 200;
 }
 
 .modal {
   width: 100%;
   max-width: 560px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  margin-bottom: auto;
   background: var(--bg-island);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-island);
@@ -1773,6 +1797,8 @@ details[open] > summary .tree-caret {
   display: flex;
   flex-direction: column;
   gap: 13px;
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .field-block {
@@ -1877,6 +1903,32 @@ details[open] > summary .tree-caret {
   display: flex;
   align-items: center;
   gap: 8px;
+  color: var(--fg);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.dir-row-left span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-dir-connect {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--fg-secondary);
+}
+
+.btn-dir-connect:hover {
+  border-color: var(--accent);
   color: var(--fg);
 }
 
@@ -1995,10 +2047,6 @@ details[open] > summary .tree-caret {
   padding: 0;
   display: flex;
   flex-direction: column;
-}
-
-.editor-stage.monaco-enabled .autocomplete-popup {
-  z-index: 80;
 }
 
 .bt-monaco-error-line {
@@ -2154,10 +2202,15 @@ details[open] > summary .tree-caret {
 /* Responsive workspace: stack islands on narrow windows */
 @media (max-width: 760px) {
   .studio-shell { padding: 6px; gap: 6px; }
-  .topbar { height: auto; min-height: 48px; flex-wrap: wrap; padding: 6px 8px; row-gap: 6px; }
-  .topbar-center { order: 3; flex-basis: 100%; }
-  .topbar-left { flex: 1 1 auto; }
-  .topbar-right { flex-wrap: wrap; row-gap: 6px; }
+  .topbar { height: auto; min-height: 48px; flex-wrap: wrap; align-items: center; padding: 8px 10px; gap: 8px; }
+  .topbar-left { flex: 1 1 0; min-width: 0; gap: 6px; }
+  .topbar-left .env-selector { max-width: 100%; padding: 0 10px; gap: 6px; }
+  .env-name { max-width: none; }
+  .topbar-right { flex: 0 0 auto; flex-wrap: nowrap; gap: 5px; margin-left: auto; }
+  #btnSplitToggle { display: none; }
+  .run-keys { display: none; }
+  .run-cta { padding: 0 12px; gap: 6px; }
+  .topbar-center { order: 3; flex: 1 0 100%; max-width: none; min-width: 0; }
   .workspace { flex-direction: column; }
   .editor-pane,
   .workspace.vertical .editor-pane {
@@ -2177,16 +2230,21 @@ details[open] > summary .tree-caret {
   .split-divider:hover .divider-grip,
   .split-divider.dragging .divider-grip { transform: scaleX(1.25); }
   .drawer { top: 8px; right: 8px; left: 8px; bottom: 8px; width: auto; }
-  .env-name { max-width: 120px; }
-  .modal-backdrop { padding: 4vh 8px 8px; }
+  .modal-backdrop { padding: 4vh 8px 16px; }
 }
 
 @media (max-width: 520px) {
   .brand-badge { display: none; }
+  .topbar { padding: 7px 8px; gap: 6px; }
+  .topbar .v-divider { display: none; }
+  .topbar-left .env-selector { height: 30px; padding: 0 8px; font-size: 12.5px; }
+  .topbar-right { gap: 4px; }
   .pill-btn .btn-label { display: none; }
-  .pill-btn { padding: 0 9px; }
-  .run-keys { display: none; }
-  .island-footer .footer-tip { display: none; }
+  .topbar-right .pill-btn,
+  .topbar-right .icon-btn { width: 30px; height: 30px; padding: 0; justify-content: center; }
+  .run-cta { height: 30px; padding: 0 11px; font-size: 12.5px; margin-left: 2px; }
+  .island-footer .footer-tip,
+  .island-footer .footer-tip-dot { display: none; }
 }
 
 /* Respect reduced motion */
