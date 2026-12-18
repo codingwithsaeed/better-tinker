@@ -9,7 +9,8 @@ final class EnvFinder
     private const BINARY_CACHE_TTL = 60;
 
     /**
-     * Discover available PHP CLI binaries on macOS, Linux, Windows, Herd, and Docker.
+     * Discover available PHP CLI binaries on macOS, Linux, and Windows (via
+     * PATH/PATHEXT), plus Homebrew and Laravel Herd locations.
      * Probing every candidate spawns a subprocess, so results are cached briefly.
      *
      * @return array<int, array{path: string, version: string, label: string}>
@@ -177,14 +178,28 @@ final class EnvFinder
 
     private static function which(string $binary): ?string
     {
+        // Windows resolves executables through PATHEXT (php.exe, ...).
+        $extensions = [''];
+        if (PHP_OS_FAMILY === 'Windows') {
+            $pathExt = getenv('PATHEXT') ?: '.COM;.EXE;.BAT;.CMD';
+            foreach (explode(';', $pathExt) as $ext) {
+                $ext = strtolower(trim($ext));
+                if ($ext !== '') {
+                    $extensions[] = $ext;
+                }
+            }
+        }
+
         $pathEnv = self::enrichedPath();
         foreach (explode(PATH_SEPARATOR, $pathEnv) as $dir) {
             if ($dir === '') {
                 continue;
             }
-            $full = rtrim($dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $binary;
-            if (is_file($full) && is_executable($full)) {
-                return $full;
+            foreach ($extensions as $ext) {
+                $full = rtrim($dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $binary . $ext;
+                if (is_file($full) && is_executable($full)) {
+                    return $full;
+                }
             }
         }
 
@@ -193,7 +208,8 @@ final class EnvFinder
 
     private static function probePhpVersion(string $phpBin): ?string
     {
-        $cmd = escapeshellarg($phpBin) . ' -r "echo PHP_VERSION;" 2>/dev/null';
+        $redirect = PHP_OS_FAMILY === 'Windows' ? '2>NUL' : '2>/dev/null';
+        $cmd = escapeshellarg($phpBin) . ' -r "echo PHP_VERSION;" ' . $redirect;
         $output = [];
         $code = 1;
         @exec($cmd, $output, $code);

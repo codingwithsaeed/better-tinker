@@ -91,8 +91,19 @@
       if (format === 'JSON') copy(JSON.stringify(toPlainValue(current.result), null, 2), 'Copied JSON to clipboard');
       if (format === 'CSV') copy(formatCsv(table), 'Copied CSV to clipboard');
     });
-    els.outputSearchInput.addEventListener('input', () => { if (current) drawResult(); });
-    els.querySearchInput.addEventListener('input', renderQueries);
+    // Filtering re-renders whole trees: collapse keystroke bursts into one pass.
+    const debounce = (fn, wait = 120) => {
+      let timer = null;
+      return (...args) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          fn(...args);
+        }, wait);
+      };
+    };
+    els.outputSearchInput.addEventListener('input', debounce(() => { if (current) drawResult(); }));
+    els.querySearchInput.addEventListener('input', debounce(renderQueries));
     els.queriesFilterBar.addEventListener('click', event => {
       const button = event.target.closest('[data-filter]');
       if (!button) return;

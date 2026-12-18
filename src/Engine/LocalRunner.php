@@ -117,7 +117,6 @@ final class LocalRunner
         stream_set_blocking($pipes[0], false);
         $stdinOffset = 0;
         $stdinLength = strlen($stdinPayload);
-        $zeroWrites = 0;
         if ($stdinLength === 0) {
             fclose($pipes[0]);
         }
@@ -191,19 +190,13 @@ final class LocalRunner
                     }
                     if ($written === 0) {
                         // EAGAIN on a non-blocking pipe is not EOF: the child is
-                        // just slow to consume. A closed pipe keeps reporting
-                        // writable, so bail out after sustained zero writes.
-                        if (++$zeroWrites >= 100) {
-                            if (is_resource($pipes[0])) {
-                                fclose($pipes[0]);
-                            }
-                            $stdinOffset = $stdinLength;
-                            break;
-                        }
+                        // just slow to consume. Keep retrying - the outer loop
+                        // enforces the timeout and notices when the child exits.
+                        // Cutting stdin off here would truncate large payloads
+                        // on Linux, where pipe buffers are smaller than macOS's.
                         usleep(1000);
                         continue;
                     }
-                    $zeroWrites = 0;
                     $stdinOffset += $written;
                     if ($stdinOffset >= $stdinLength) {
                         if (is_resource($pipes[0])) {

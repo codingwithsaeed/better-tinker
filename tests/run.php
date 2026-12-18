@@ -894,5 +894,23 @@ try {
     btRemoveDir($tmpBrowse);
 }
 
+echo "\n24. Large Stdin Delivery Tests\n";
+$tmpStdin = sys_get_temp_dir() . '/bt_test_stdin_' . bin2hex(random_bytes(4));
+try {
+    @mkdir($tmpStdin, 0775, true);
+    $stdinCountFile = $tmpStdin . '/count.txt';
+    // Slow consumer: the writer must keep retrying on EAGAIN instead of
+    // truncating the payload after a fixed number of zero-byte writes.
+    $slowReader = '$n = 0; while (!feof(STDIN)) { $chunk = fread(STDIN, 8192); if ($chunk === false) { break; } $n += strlen($chunk); usleep(200); } file_put_contents($argv[1], (string) $n);';
+    $largePayload = str_repeat('x', 2000000);
+    LocalRunner::runProcess([PHP_BINARY, '-r', $slowReader, $stdinCountFile], $largePayload, sys_get_temp_dir(), 30);
+    btAssert(
+        (int) @file_get_contents($stdinCountFile) === strlen($largePayload),
+        'Delivers a 2 MB stdin payload to a slow reader'
+    );
+} finally {
+    btRemoveDir($tmpStdin);
+}
+
 echo "\nSummary: {$passed} passed, {$failed} failed, {$skipped} skipped.\n";
 exit($failed === 0 ? 0 : 1);

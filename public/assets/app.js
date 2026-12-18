@@ -79,11 +79,25 @@
   // Last successfully persisted snapshot, used to send only real changes.
   const savedBaseline = { tabs: {}, preferences: {}, snippets: {} };
   let autoRunTimer = null;
+  let acTriggerTimer = null;
+  let overlayFrame = null;
   let activeRunId = null;
   let activeAbortController = null;
   let pendingAutoRun = false;
 
   const $ = (id) => document.getElementById(id);
+
+  // Collapse bursts of events (typing in a search box, keystrokes) into one call.
+  function debounce(fn, wait = 120) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fn(...args);
+      }, wait);
+    };
+  }
 
   const els = {
     workspaceSplit: $('workspaceSplit'),
@@ -529,15 +543,17 @@
             if (e.keyCode === monaco.KeyCode.DownArrow) {
               e.preventDefault();
               e.stopPropagation();
+              const prevIndex = state.acIndex;
               state.acIndex = (state.acIndex + 1) % state.acItems.length;
-              renderAutocompletePopup();
+              updateAutocompleteSelection(prevIndex);
               return;
             }
             if (e.keyCode === monaco.KeyCode.UpArrow) {
               e.preventDefault();
               e.stopPropagation();
+              const prevIndex = state.acIndex;
               state.acIndex = (state.acIndex - 1 + state.acItems.length) % state.acItems.length;
-              renderAutocompletePopup();
+              updateAutocompleteSelection(prevIndex);
               return;
             }
             if ((e.keyCode === monaco.KeyCode.Enter && !e.ctrlKey && !e.metaKey) || e.keyCode === monaco.KeyCode.Tab) {
@@ -558,7 +574,7 @@
         monacoEditor.onDidChangeModelContent(() => {
           if (monacoSilentChange) return;
           onEditorChanged();
-          triggerAutocomplete(false);
+          scheduleAutocomplete();
         });
 
         monacoEditor.onDidChangeCursorPosition(() => {
@@ -590,6 +606,16 @@
     const targetH = Math.max(els.codeCanvas.clientHeight, els.highlightLayer.offsetHeight);
     els.codeInput.style.width = `${targetW}px`;
     els.codeInput.style.height = `${targetH}px`;
+  }
+
+  // Keystrokes only need one overlay render per frame; explicit updates
+  // (after a run, magic values, errors) still call renderEditorOverlay().
+  function scheduleOverlayRender() {
+    if (overlayFrame !== null) return;
+    overlayFrame = requestAnimationFrame(() => {
+      overlayFrame = null;
+      renderEditorOverlay();
+    });
   }
 
   function renderEditorOverlay() {
@@ -896,6 +922,16 @@
   // ---------------------------------------------------------------------------
   // Smart Context-Aware PHP & Laravel IntelliSense
   // ---------------------------------------------------------------------------
+  // Auto-triggered completions (as opposed to Cmd+I) can wait a beat: typing
+  // "use" should compute once, not on every intermediate prefix.
+  function scheduleAutocomplete(delay = 60) {
+    clearTimeout(acTriggerTimer);
+    acTriggerTimer = setTimeout(() => {
+      acTriggerTimer = null;
+      triggerAutocomplete(false);
+    }, delay);
+  }
+
   function triggerAutocomplete(force = false) {
     if (!window.BetterTinkerAutocomplete) return;
     const fullCode = getEditorValue();
@@ -1017,6 +1053,35 @@
     });
   }
 
+  /**
+   * Move the highlight without rebuilding the whole popup (which would also
+   * re-create every listener on each arrow key).
+   */
+  function updateAutocompleteSelection(previousIndex) {
+    const items = els.acPopup.querySelectorAll('.ac-item');
+    if (!items.length) {
+      renderAutocompletePopup();
+      return;
+    }
+
+    const previous = items[previousIndex];
+    if (previous) previous.classList.remove('selected');
+
+    const next = items[state.acIndex];
+    if (!next) return;
+    next.classList.add('selected');
+
+    const itemTop = next.offsetTop;
+    const itemBottom = itemTop + next.offsetHeight;
+    const viewTop = els.acPopup.scrollTop;
+    const viewBottom = viewTop + els.acPopup.clientHeight;
+    if (itemTop < viewTop) {
+      els.acPopup.scrollTop = Math.max(0, itemTop - 4);
+    } else if (itemBottom > viewBottom) {
+      els.acPopup.scrollTop = itemBottom - els.acPopup.clientHeight + 4;
+    }
+  }
+
   function acceptAutocomplete() {
     const chosen = state.acItems[state.acIndex];
     if (!chosen || !state.acReplaceRange) return closeAutocomplete();
@@ -1106,7 +1171,7 @@
 
   function renderTabs() {
     els.scratchTabs.innerHTML = state.tabs.map((tab) => `
-      <div class="tab-item ${tab.id === state.activeTabId ? 'active' : ''}" data-id="${escapeHtml(tab.id)}" role="tab" aria-selected="${tab.id === state.activeTabId}" title="${escapeHtml(tab.title)} (Double-click to rename)">
+      <div class="tab-item ${tab.id === state.activeTabId ? 'active' : ''}" data-id="${escapeHtml(tab.id)}" role="tab" aria-selected="${tab.id === state.activeTabId}" tabindex="${tab.id === state.activeTabId ? '0' : '-1'}" title="${escapeHtml(tab.title)} (Double-click to rename)">
         <span class="tab-title">${escapeHtml(tab.title)}</span>
         ${state.tabs.length > 1 ? `<span class="tab-close" data-close="${escapeHtml(tab.id)}">×</span>` : ''}
       </div>
@@ -1117,6 +1182,28 @@
       el.addEventListener('click', (e) => {
         if (e.target.dataset.close) return closeTab(e.target.dataset.close);
         if (id !== state.activeTabId) switchTab(id);
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (id !== state.activeTabId) switchTab(id);
+          return;
+        }
+        if (e.key === 'Delete') {
+          e.preventDefault();
+          closeTab(id);
+          return;
+        }
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+        e.preventDefault();
+        const items = Array.from(els.scratchTabs.querySelectorAll('.tab-item'));
+        const index = items.indexOf(el);
+        let next = index;
+        if (e.key === 'ArrowLeft') next = (index - 1 + items.length) % items.length;
+        else if (e.key === 'ArrowRight') next = (index + 1) % items.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        items[next]?.focus();
       });
       el.addEventListener('mousedown', (e) => {
         if (e.button === 1) e.preventDefault();
@@ -1942,7 +2029,7 @@
     if (tab) tab.code = getEditorValue();
     state.errorLine = null;
     updateCursorStatus();
-    renderEditorOverlay();
+    scheduleOverlayRender();
     scheduleSave();
 
     if (state.preferences.autoRun) {
@@ -1976,6 +2063,57 @@
       }
     });
 
+    // Accessible modals: remember the last focus outside any modal, trap Tab
+    // inside the open one, close env/snippet with Escape, and restore focus.
+    let lastFocusedOutsideModal = null;
+    document.addEventListener('focusin', (event) => {
+      if (event.target instanceof Element && !event.target.closest('.modal-backdrop')) {
+        lastFocusedOutsideModal = event.target;
+      }
+    });
+
+    for (const modal of [els.paletteModal, els.envModal, els.snippetModal]) {
+      if (!modal) continue;
+      let wasVisible = modal.style.display !== 'none';
+      new MutationObserver(() => {
+        const visible = modal.style.display !== 'none';
+        if (visible === wasVisible) return;
+        wasVisible = visible;
+        if (!visible && lastFocusedOutsideModal && document.contains(lastFocusedOutsideModal)) {
+          lastFocusedOutsideModal.focus();
+        }
+      }).observe(modal, { attributes: true, attributeFilter: ['style'] });
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const openModal = [els.paletteModal, els.envModal, els.snippetModal]
+        .filter((modal) => modal && modal.style.display !== 'none')
+        .pop();
+      if (!openModal) return;
+
+      if (e.key === 'Escape' && openModal !== els.paletteModal) {
+        e.preventDefault();
+        openModal.style.display = 'none';
+        return;
+      }
+
+      if (e.key !== 'Tab') return;
+      const focusable = Array.from(openModal.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => node.offsetParent !== null);
+      if (focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+
     els.btnOpenPalette.addEventListener('click', openPalette);
     els.paletteModal.addEventListener('click', (e) => {
       if (e.target === els.paletteModal) closePalette();
@@ -2002,7 +2140,7 @@
     els.codeInput.addEventListener('input', () => {
       onEditorChanged();
       ensureCaretVisible();
-      triggerAutocomplete(false);
+      scheduleAutocomplete();
     });
 
     if (els.codeCanvas) {
@@ -2046,14 +2184,16 @@
       if (els.acPopup.style.display !== 'none' && state.acItems.length > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
+          const prevIndex = state.acIndex;
           state.acIndex = (state.acIndex + 1) % state.acItems.length;
-          renderAutocompletePopup();
+          updateAutocompleteSelection(prevIndex);
           return;
         }
         if (e.key === 'ArrowUp') {
           e.preventDefault();
+          const prevIndex = state.acIndex;
           state.acIndex = (state.acIndex - 1 + state.acItems.length) % state.acItems.length;
-          renderAutocompletePopup();
+          updateAutocompleteSelection(prevIndex);
           return;
         }
         if (e.key === 'Tab' || e.key === 'Enter') {
@@ -2228,7 +2368,7 @@
       els.btnLibSnippets.classList.remove('active');
       renderLibraryDrawer();
     });
-    els.librarySearchInput.addEventListener('input', renderLibraryDrawer);
+    els.librarySearchInput.addEventListener('input', debounce(renderLibraryDrawer, 120));
 
     $('btnRefreshIntrospection').addEventListener('click', async (e) => {
       const button = e.currentTarget;
@@ -2352,7 +2492,7 @@
       });
     });
 
-    els.modelSearchInput.addEventListener('input', renderModelsPanel);
+    els.modelSearchInput.addEventListener('input', debounce(renderModelsPanel, 120));
 
     // Split Resizer
     let dragging = false;

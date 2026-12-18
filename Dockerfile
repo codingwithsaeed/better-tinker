@@ -36,4 +36,9 @@ ENV BETTER_TINKER_HOST=0.0.0.0 \
 
 EXPOSE 4040
 
-CMD ["php", "-d", "memory_limit=512M", "-S", "0.0.0.0:4040", "-t", "/opt/better-tinker/public", "/opt/better-tinker/router.php"]
+# The launcher enables opcache for CLI; the container must too (same 4-worker server).
+CMD ["php", "-d", "memory_limit=512M", "-d", "opcache.enable_cli=1", "-S", "0.0.0.0:4040", "-t", "/opt/better-tinker/public", "/opt/better-tinker/router.php"]
+
+# Auth may be required, so probe the listening socket rather than an HTTP route.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD php -r '$s = @fsockopen("127.0.0.1", 4040); exit($s ? 0 : 1);'

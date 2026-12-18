@@ -100,6 +100,8 @@ docker compose up -d --build
 
 Copy the service block from `docker-compose.sidecar.yml` into your Laravel project's `docker-compose.yml` (or mount your project folder to `/workspace`) to inspect and run code inside your app's network and PHP runtime.
 
+> **Docker hardening:** the image intentionally runs as root because it is a development tool that mounts your project and optionally the Docker socket; mounting `/var/run/docker.sock` is effectively host-level access, so only do it on trusted machines. The compose files bind the published port to `127.0.0.1`, cap memory/CPU, and the container requires an access token (see above). For shared deployments, pin the base image by digest and run as a non-root user with matching volume ownership.
+
 ## Keyboard Shortcuts
 
 | Action | macOS | Windows / Linux |

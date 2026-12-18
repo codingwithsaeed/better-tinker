@@ -406,7 +406,20 @@
   // ---------------------------------------------------------------------------
   // Lightweight Buffer Type Inferencer
   // ---------------------------------------------------------------------------
+  // getCompletions runs on every keystroke: re-indexing the whole project and
+  // re-scanning the buffer each time is wasted work. Both results are pure, so
+  // cache them until the introspection snapshot or the buffer actually changes.
+  let cachedIndexSource = null;
+  let cachedIndexMap = null;
+  let cachedVarCode = null;
+  let cachedVarIndexMap = null;
+  let cachedVarResult = null;
+
   function buildIndexes(intro) {
+    if (cachedIndexSource === intro && cachedIndexMap) {
+      return cachedIndexMap;
+    }
+
     const modelsByName = new Map();
     const modelsByTable = new Map();
     for (const m of (intro.models || [])) {
@@ -424,7 +437,9 @@
       classesByName.set(cl.short, cl);
     }
 
-    return { modelsByName, modelsByTable, enumsByName, classesByName };
+    cachedIndexSource = intro;
+    cachedIndexMap = { modelsByName, modelsByTable, enumsByName, classesByName };
+    return cachedIndexMap;
   }
 
   function inferChainExpressionType(expr, varTypes, idxMap) {
@@ -546,6 +561,10 @@
   }
 
   function inferVariablesInCode(fullCode, idxMap) {
+    if (cachedVarCode === fullCode && cachedVarIndexMap === idxMap && cachedVarResult) {
+      return cachedVarResult;
+    }
+
     const varTypes = new Map();
     const allVars = new Set();
 
@@ -597,7 +616,10 @@
       }
     }
 
-    return { allVars, varTypes };
+    cachedVarCode = fullCode;
+    cachedVarIndexMap = idxMap;
+    cachedVarResult = { allVars, varTypes };
+    return cachedVarResult;
   }
 
   // ---------------------------------------------------------------------------

@@ -4,6 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: better-tinker
+    # The app runs arbitrary user code: keep it inside a resource envelope.
+    mem_limit: 1g
+    cpus: 2
     ports:
       - "127.0.0.1:${BETTER_TINKER_PORT:-4040}:4040"
     environment:
